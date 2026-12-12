@@ -1512,6 +1512,20 @@ public sealed class Dashboard : Window
 		string text9 = ((text == "loaded") ? "Unload before switching models." : "");
 		JsonElement value5;
 		string text10 = (value.TryGetProperty("stage", out value5) ? (value5.GetString() ?? "") : "");
+		var stage = text10.Split(':', 2);
+		if (stage.Length == 2)
+		{
+			text10 = stage[0] switch
+			{
+				"drain" => "Waiting for active requests",
+				"load" => "Loading " + stage[1],
+				"verify" => "Verifying " + stage[1],
+				"route" => "Switching to " + stage[1],
+				"release" => "Releasing " + stage[1],
+				"rollback" => "Restoring " + stage[1],
+				_ => text10
+			};
+		}
 		JsonElement value6;
 		string text11 = (value.TryGetProperty("blocker", out value6) ? (value6.GetString() ?? "") : "");
 		JsonElement value7;
@@ -1548,6 +1562,7 @@ public sealed class Dashboard : Window
 			if (!residencyProgress.IsIndeterminate)
 			{
 				residencyProgress.Value = value9.GetDouble();
+				residencyStatus.Text += $" · {residencyProgress.Value:0.#}%";
 			}
 			residencyCanChange = false;
 		}

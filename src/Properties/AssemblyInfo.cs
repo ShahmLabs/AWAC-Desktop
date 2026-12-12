@@ -29,7 +29,7 @@ using System.Windows.Resources;
 [assembly: AssemblyCompany("AWAC")]
 [assembly: AssemblyConfiguration("Release")]
 [assembly: AssemblyFileVersion("1.0.4.0")]
-[assembly: AssemblyInformationalVersion("1.0.4-R11-RP1-UI2")]
+[assembly: AssemblyInformationalVersion("1.0.4-R11-RP1-UI3")]
 [assembly: AssemblyProduct("AWAC")]
 [assembly: AssemblyTitle("AWAC")]
 [assembly: TargetPlatform("Windows7.0")]
