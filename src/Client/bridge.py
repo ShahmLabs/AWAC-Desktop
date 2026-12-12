@@ -206,10 +206,77 @@ def observe_ui(client):
         result['details']['PocketRisu']=service.result()
     return result
 
+def stream(client,store):
+    """Publish read-only snapshots over the desktop's private process pipe."""
+    import threading, time
+    from queue import Queue, Empty
+
+    events=Queue()
+    def sample(label,read,interval):
+        while True:
+            started=time.monotonic()
+            try: value=read()
+            except Exception: value=None
+            events.put((label,started,value))
+            time.sleep(interval)
+
+    def requests():
+        for line in sys.stdin:
+            events.put(('refresh',time.monotonic(),int(line)))
+        events.put(('exit',0,None))
+
+    boundary=time.monotonic()
+    threading.Thread(target=requests,daemon=True).start()
+    for label,pipe,action in [('status','AWAC-Production','status'),('telemetry','AWAC-Telemetry','telemetry')]:
+        def read(pipe=pipe,action=action):
+            data=unwrap(client(pipe,{'action':action},timeout=4.0))
+            if action=='telemetry' and isinstance(data,dict):
+                model=data.get('Native residency')
+                if isinstance(model,dict) and model.get('state')=='failed' and model.get('can_change') and not model.get('rp_selection'):
+                    data['_large_loaded']=running_27b()
+            return data
+        threading.Thread(target=sample,args=(label,read,1.0),daemon=True).start()
+    threading.Thread(target=sample,args=('service',pocketrisu_status,5.0),daemon=True).start()
+
+    latest={}
+    generation=0
+    while True:
+        try:
+            label,started,value=events.get(timeout=1)
+            if label=='exit': return
+            if label=='refresh':
+                generation=value
+                boundary=started
+                latest.pop("status",None)
+                latest.pop("telemetry",None)
+                continue
+            if started<boundary: continue
+            latest[label]=(started,value)
+        except Empty: pass
+        now=time.monotonic()
+        def recent(key,ttl=3.5):
+            stamp,value=latest.get(key,(0,None))
+            return value if now-stamp<ttl else None
+        if len(latest.keys() & {'status','telemetry'})<2 and now-boundary<2: continue
+        status=recent('status')
+        telemetry=recent('telemetry')
+        result=present(status,telemetry)
+        residency=result.get('residency')
+        if residency and residency['state']=='failed' and residency['can_change'] and not residency.get('rp_selection'):
+            resident=telemetry.get('_large_loaded')
+            residency['action']=None if resident is None else 'unload' if resident else 'load'
+        result['localLease']=store.status()
+        result['details']['PocketRisu']=recent('service',10) or 'Checking…'
+        result['generation']=generation
+        result['verified']=status is not None and telemetry is not None and result['state'] not in ('Disconnected','Reconnecting')
+        print(json.dumps(result),flush=True)
+
 def main():
     sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
     from win_pipe import client
     store=LeaseStore(pathlib.Path(os.environ['LOCALAPPDATA'])/'AWAC'/'NativeControl')
+    if sys.argv[1:]==['stream']:
+        stream(client,store);return
     if sys.argv[1:]==['observe']:
         result=observe_ui(client);result['localLease']=store.status();print(json.dumps(result));return
     if len(sys.argv)==3 and sys.argv[1]=='command':

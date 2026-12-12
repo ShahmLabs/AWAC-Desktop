@@ -190,7 +190,6 @@ public sealed class Dashboard : Window
 
 	private string pendingAction = "";
 
-	private bool polling;
 
 	private bool sending;
 
@@ -390,7 +389,7 @@ public sealed class Dashboard : Window
 		};
 		DockPanel.SetDock(dockPanel3, Dock.Bottom);
 		obj3.Children.Add(dockPanel3);
-		version.Text = "Desktop R11 RP1 UI2  |  Backend unavailable";
+		version.Text = "Desktop R11 RP1 UI3  |  Backend unavailable";
 		version.FontSize = 11.0;
 		version.Foreground = Muted;
 		DockPanel.SetDock(version, Dock.Right);
@@ -567,7 +566,7 @@ public sealed class Dashboard : Window
 		ReadVersionReceipt();
 		StackPanel stackPanel7 = Card(stackPanel4);
 		stackPanel7.Children.Add(T("Component versions", 19.0, Ink, bold: true));
-		stackPanel7.Children.Add(T("Desktop: 1.0.4 / R11 RP1 UI2", 14.0, Ink));
+		stackPanel7.Children.Add(T("Desktop: 1.0.4 / R11 RP1 UI3", 14.0, Ink));
 		TextBlock[] array3 = new TextBlock[3] { activeVersion, stagedVersion, recordedLauncher };
 		foreach (TextBlock textBlock in array3)
 		{
@@ -667,7 +666,7 @@ public sealed class Dashboard : Window
 				System.Windows.MessageBox.Show(this, ex.Message, "Startup setting failed");
 			}
 		};
-		stackPanel4.Children.Add(T("Polling: 2.5 seconds. Closing the dashboard hides it in the notification area. Exiting the application does not release training leases or modify the backend.", 14.0, Muted));
+		stackPanel4.Children.Add(T("Live controller stream. Closing the dashboard hides it in the notification area. Exiting the application does not release training leases or modify the backend.", 14.0, Muted));
 		System.Windows.Controls.Button button5 = MakeButton("Exit AWAC application");
 		button5.Click += delegate
 		{
@@ -689,9 +688,9 @@ public sealed class Dashboard : Window
 				{
 					"Refresh",
 					(System.Drawing.Image?)null,
-					(EventHandler?)async delegate
+					(EventHandler?)delegate
 					{
-						await Poll();
+						RequestSnapshot();
 					}
 				},
 				(ToolStripItem)new ToolStripSeparator(),
@@ -720,12 +719,10 @@ public sealed class Dashboard : Window
 				Hide();
 			}
 		};
-		timer.Tick += async delegate
-		{
-			await Poll();
-		};
+		timer.Tick += async (_, _) => await SampleGpu();
 		timer.Start();
-		Poll();
+		_ = SampleGpu();
+		_ = ReadFeed();
 	}
 
 	private void ReadVersionReceipt()
@@ -764,7 +761,7 @@ public sealed class Dashboard : Window
 			break;
 		}
 		string text = (flag ? backend : (connected ? "Legacy (revision not reported)" : "Unavailable"));
-		version.Text = "Desktop R11 RP1 UI2  |  Backend " + text;
+		version.Text = "Desktop R11 RP1 UI3  |  Backend " + text;
 		activeVersion.Text = "Active backend: " + text;
 		stagedVersion.Text = "Staged backend: " + ((staged.StartsWith("R9 (", StringComparison.Ordinal) || staged.StartsWith("R10 (", StringComparison.Ordinal) || staged.StartsWith("R11 (", StringComparison.Ordinal)) ? staged : stageRecord);
 		recordedLauncher.Text = "Last observed launcher: " + launcherRecord;
@@ -1022,6 +1019,7 @@ public sealed class Dashboard : Window
 		}
 		exiting = true;
 		timer.Stop();
+		try { feed?.StandardInput.Close(); } catch (IOException) { }
 		tray.Visible = false;
 		tray.Dispose();
 		System.Windows.Application.Current.Shutdown();
@@ -1086,21 +1084,17 @@ public sealed class Dashboard : Window
 		return (code: item2, output: await output);
 	}
 
-	private Task<(int code, string output)> Bridge(string action, string? command = null)
+	private Task<(int code, string output)> Command(string command)
 	{
 		List<string> list = new List<string>
 		{
 			"-I",
 			"-B",
 			System.IO.Path.Combine(baseDir, "Client", "bridge.py"),
-			action
+			"command", command
 		};
-		if (command != null)
-		{
-			list.Add(command);
-		}
 		IEnumerable<string> args = list;
-		int seconds = ((!(action == "observe")) ? ((command == "ai-disable" || command == "ai-enable") ? 615 : (ModePresentation.IsModeAction(command ?? "") ? 375 : 105)) : 8);
+		int seconds = command == "ai-disable" || command == "ai-enable" ? 615 : (ModePresentation.IsModeAction(command) ? 375 : 105);
 		return Run("C:\\Program Files\\AWAC\\.venv\\Scripts\\python.exe", args, seconds);
 	}
 
@@ -1113,91 +1107,131 @@ public sealed class Dashboard : Window
 		return value.GetString();
 	}
 
-	private async Task Poll()
+	private Process? feed;
+	private long lastVerified;
+	private bool gpuBusy;
+
+	private async Task SampleGpu()
 	{
-		if (polling || exiting)
+		if (gpuBusy) return;
+		gpuBusy = true;
+		try { await Gpu(); }
+		finally { gpuBusy = false; }
+	}
+
+	private void RequestSnapshot()
+	{
+		observationGeneration++;
+		try { feed?.StandardInput.WriteLine(observationGeneration); }
+		catch (IOException) { } // The next connection requests the same generation.
+	}
+
+	private async Task ReadFeed()
+	{
+		while (!exiting)
 		{
-			return;
-		}
-		polling = true;
-		long generation = observationGeneration;
-		try
-		{
-			Task gpu = Gpu();
+			using var process = new Process {
+				StartInfo = new ProcessStartInfo(@"C:\Program Files\AWAC\.venv\Scripts\python.exe") {
+					UseShellExecute = false, CreateNoWindow = true,
+					RedirectStandardOutput = true, RedirectStandardInput = true,
+					StandardInputEncoding = new UTF8Encoding(false),
+					ArgumentList = { "-I", "-B", "-u", System.IO.Path.Combine(baseDir, "Client", "bridge.py"), "stream" }
+				}
+			};
 			try
 			{
-				(int, string) tuple = await Bridge("observe");
-				if (generation != observationGeneration)
+				process.Start();
+				feed = process;
+				RequestSnapshot();
+				while (!exiting)
 				{
-					return;
+					var line = await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
+					if (exiting) return;
+					if (line == null) throw new EndOfStreamException();
+					using var doc = JsonDocument.Parse(line);
+					var frame = doc.RootElement;
+					if (frame.GetProperty("generation").GetInt64() != observationGeneration) continue;
+					ApplyFrame(frame);
 				}
-				if (tuple.Item1 != 0)
-				{
-					throw new Exception();
-				}
-				using JsonDocument jsonDocument = JsonDocument.Parse(tuple.Item2);
-				JsonElement rootElement = jsonDocument.RootElement;
-				current = S(rootElement, "state");
-				mode = S(rootElement, "mode");
-				localLease = S(rootElement, "localLease");
-				ready = rootElement.GetProperty("ready").GetBoolean();
-				needsFreshObservation = false;
-				verificationAction = "";
-				if (!sending && ready && modeFeedback.Text.StartsWith("Request acknowledged.", StringComparison.Ordinal))
-				{
-					modeFeedback.Visibility = Visibility.Collapsed;
-				}
-				JsonElement property = rootElement.GetProperty("details");
-				UpdateVersions(S(property, "Backend version"), S(property, "Staged backend"), current != "Disconnected");
-				aiPhase = S(property, "AI availability");
-				UpdateResidency(rootElement);
-				foreach (KeyValuePair<string, TextBlock> detail in details)
-				{
-					string text = detail.Key.Split(':').Last();
-					detail.Value.Text = ((text == "AI availability") ? ModePresentation.AiLabel(mode, current, aiPhase, ready, sending ? pendingAction : "", needsFreshObservation) : S(property, text));
-				}
-				lease.Text = "Training ownership: " + localLease;
-				subtitle.Text = ((ready && !sending) ? ("Verified controller state • " + S(property, "Transition")) : "Transition or incomplete readiness • controls locked");
-				connection.Text = "Observed " + DateTime.Now.ToString("HH:mm:ss") + "   |   Live polling 2.5s";
 			}
-			catch
+			catch (Exception) { if (!exiting) Delayed(); }
+			finally
 			{
-				if (generation != observationGeneration)
+				if (feed == process)
 				{
-					return;
+					feed = null;
+					try { process.StandardInput.Close(); } catch (IOException) { }
+					if (!exiting && !process.HasExited)
+					{
+						try { process.Kill(); } catch (InvalidOperationException) { }
+					}
 				}
-				current = "Disconnected";
-				aiPhase = "Unavailable";
-				UpdateResidency(default(JsonElement));
-				UpdateVersions("Unavailable", "Unavailable", connected: false);
-				ready = false;
-				mode = "";
-				localLease = "Unavailable";
-				foreach (TextBlock value in details.Values)
-				{
-					value.Text = "Unavailable";
-				}
-				subtitle.Text = "Controller telemetry unavailable. Reconnecting automatically.";
-				lease.Text = "Training ownership: unavailable";
-				connection.Text = "No verified controller response";
 			}
-			if (last != current)
-			{
-				activity.Items.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  •  " + current);
-				if (activity.Items.Count > 100)
-				{
-					activity.Items.RemoveAt(100);
-				}
-				last = current;
-			}
-			RefreshWorkloads();
-			RefreshControls();
-			await gpu;
+			if (!exiting) await Task.Delay(1000);
 		}
-		finally
+	}
+
+	private void Delayed(bool modelLive = false)
+	{
+		ready = false;
+		current = "Reconnecting";
+		residencyCanChange = false;
+		long age = (Environment.TickCount64 - lastVerified) / 1000;
+		connection.Text = lastVerified == 0 ? "Waiting for controller" : $"Last verified {age}s ago";
+		subtitle.Text = "Waiting for fresh controller data · controls locked";
+		if (lastVerified == 0 || age >= 15)
 		{
-			polling = false;
+			current = "Disconnected";
+			mode = "";
+			aiPhase = "Unavailable";
+			localLease = "Unavailable";
+			lease.Text = "Training ownership unavailable";
+			foreach (var value in details.Values) value.Text = "Unavailable";
+			UpdateVersions("Unavailable", "Unavailable", false);
+			if (!modelLive) UpdateResidency(default);
 		}
+		RefreshWorkloads();
+		RefreshControls();
+	}
+
+	private void ApplyFrame(JsonElement rootElement)
+	{
+		if (!rootElement.GetProperty("verified").GetBoolean())
+		{
+			bool modelLive = rootElement.TryGetProperty("residency", out _);
+			if (modelLive) UpdateResidency(rootElement);
+			Delayed(modelLive);
+			return;
+		}
+		lastVerified = Environment.TickCount64;
+		current = S(rootElement, "state");
+		mode = S(rootElement, "mode");
+		localLease = S(rootElement, "localLease");
+		ready = rootElement.GetProperty("ready").GetBoolean();
+		needsFreshObservation = false;
+		verificationAction = "";
+		if (!sending && ready && modeFeedback.Text.StartsWith("Request acknowledged.", StringComparison.Ordinal))
+			modeFeedback.Visibility = Visibility.Collapsed;
+		var property = rootElement.GetProperty("details");
+		UpdateVersions(S(property, "Backend version"), S(property, "Staged backend"), true);
+		aiPhase = S(property, "AI availability");
+		UpdateResidency(rootElement);
+		foreach (var detail in details)
+		{
+			string key = detail.Key.Split(':').Last();
+			detail.Value.Text = key == "AI availability" ? ModePresentation.AiLabel(mode, current, aiPhase, ready, sending ? pendingAction : "", needsFreshObservation) : S(property, key);
+		}
+		lease.Text = "Training ownership: " + localLease;
+		subtitle.Text = ready && !sending ? "Verified controller state • " + S(property, "Transition") : "Transition or incomplete readiness • controls locked";
+		connection.Text = "Live stream  ·  " + DateTime.Now.ToString("HH:mm:ss");
+		if (last != current)
+		{
+			activity.Items.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  •  " + current);
+			if (activity.Items.Count > 100) activity.Items.RemoveAt(100);
+			last = current;
+		}
+		RefreshWorkloads();
+		RefreshControls();
 	}
 
 	private void RefreshModePresentation()
@@ -1548,12 +1582,12 @@ public sealed class Dashboard : Window
 			pendingAction = ((residencyContext.Visibility != Visibility.Visible) ? "residency-load" : ((context128.IsChecked == true) ? "residency-load-128k" : "residency-load-64k"));
 		}
 		sending = true;
-		observationGeneration++;
+		RequestSnapshot();
 		residencyFeedback.Visibility = Visibility.Collapsed;
 		RefreshControls();
 		try
 		{
-			(int, string) tuple = await Bridge("command", pendingAction);
+			(int, string) tuple = await Command(pendingAction);
 			using JsonDocument jsonDocument = JsonDocument.Parse(tuple.Item2);
 			if (tuple.Item1 != 0 || !jsonDocument.RootElement.GetProperty("ok").GetBoolean())
 			{
@@ -1570,13 +1604,12 @@ public sealed class Dashboard : Window
 		}
 		finally
 		{
-			observationGeneration++;
 			needsFreshObservation = true;
 			verificationAction = pendingAction;
 			sending = false;
 			pendingAction = "";
 			RefreshControls();
-			await Poll();
+			RequestSnapshot();
 		}
 	}
 
@@ -1588,12 +1621,12 @@ public sealed class Dashboard : Window
 		}
 		sending = true;
 		pendingAction = action;
-		observationGeneration++;
+		RequestSnapshot();
 		modeFeedback.Visibility = Visibility.Collapsed;
 		RefreshControls();
 		try
 		{
-			(int, string) tuple = await Bridge("command", action);
+			(int, string) tuple = await Command(action);
 			using JsonDocument jsonDocument = JsonDocument.Parse(tuple.Item2);
 			JsonElement value;
 			bool flag = tuple.Item1 == 0 && jsonDocument.RootElement.TryGetProperty("ok", out value) && value.ValueKind == JsonValueKind.True;
@@ -1609,13 +1642,12 @@ public sealed class Dashboard : Window
 		}
 		finally
 		{
-			observationGeneration++;
 			needsFreshObservation = true;
 			verificationAction = pendingAction;
 			sending = false;
 			pendingAction = "";
 			RefreshControls();
-			await Poll();
+			RequestSnapshot();
 		}
 	}
 
