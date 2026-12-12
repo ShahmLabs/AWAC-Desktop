@@ -1,0 +1,5 @@
+.tools/
+src/bin/
+src/obj/
+*.log
+__pycache__/
