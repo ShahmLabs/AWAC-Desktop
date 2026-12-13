@@ -127,12 +127,12 @@ public sealed class Dashboard : Window
 		Visibility = Visibility.Collapsed
 	};
 
-	private readonly System.Windows.Controls.Button roleplayButton = MakeResidencyButton("Load 9B");
+	private readonly System.Windows.Controls.Button roleplayButton = MakeResidencyButton("Load 12B");
 
 	private readonly System.Windows.Controls.ComboBox draftSelector = new System.Windows.Controls.ComboBox
 	{
 		ItemsSource = new string[5] { "Standard", "MTP · 1 token", "MTP · 2 tokens", "MTP · 3 tokens", "MTP · 4 tokens" },
-		SelectedIndex = 0,
+		SelectedIndex = 2,
 		Style = ResidencyTheme.DraftStyle(),
 		Width = 144.0,
 		MinHeight = 34.0,
@@ -509,13 +509,13 @@ public sealed class Dashboard : Window
 		residencyContext.Children.Add(context128);
 		wrapPanel3.Children.Add(residencyContext);
 		wrapPanel3.Children.Add(residencyButton);
-		AutomationProperties.SetName((DependencyObject)(object)draftSelector, "9B speculative decoding");
+		AutomationProperties.SetName((DependencyObject)(object)draftSelector, "Gemma 4 12B speculative decoding");
 		roleplayButton.IsEnabled = false;
 		roleplayButton.Click += async delegate
 		{
 			await RequestResidency(roleplay: true);
 		};
-		rpControls.Children.Add(ResidencyLabel("Roleplay · Defiant Fable 9B · 256K"));
+		rpControls.Children.Add(ResidencyLabel("Roleplay · Gemma 4 12B · 256K"));
 		rpControls.Children.Add(draftSelector);
 		rpControls.Children.Add(roleplayButton);
 		stackPanel6.Children.Add(rpControls);
@@ -1454,7 +1454,7 @@ public sealed class Dashboard : Window
 			residencyContext.Visibility = Visibility.Visible;
 			rpControls.Visibility = Visibility.Visible;
 			residencyButton.Content = "Load 27B";
-			roleplayButton.Content = "Load 9B";
+			roleplayButton.Content = "Load 12B";
 			residencyStatus.Text = "Model status unavailable";
 			residencyProgress.Visibility = Visibility.Collapsed;
 			residencyProgress.IsIndeterminate = false;
@@ -1483,11 +1483,11 @@ public sealed class Dashboard : Window
 		}
 		wrapPanel.Visibility = ((!flag) ? Visibility.Collapsed : Visibility.Visible);
 		residencyButton.Content = ((residencyWillUnload && !roleplayUnload) ? "Unload 27B" : "Load 27B");
-		roleplayButton.Content = (roleplayUnload ? "Unload 9B" : "Load 9B");
+		roleplayButton.Content = (roleplayUnload ? "Unload 12B" : "Load 12B");
 		string text5 = text3 switch
 		{
-			"rp" => "RTX 3090 · 9B + 4B", 
-			"rp-intel" => "RTX 3090 · 9B / Intel · 4B", 
+			"rp" => "RTX 3090 · 12B + 4B",
+			"rp-intel" => "RTX 3090 · 12B / Intel · 4B",
 			"large" => "RTX 3090 · 27B / Intel · 4B", 
 			"normal" => "RTX 3090 · 4B", 
 			"intel" => "Intel · 4B", 
@@ -1507,7 +1507,7 @@ public sealed class Dashboard : Window
 				draftSelector.SelectedIndex = @int;
 			}
 		}
-		string text7 = ((flag3 || flag2) ? "9B" : "27B");
+		string text7 = ((flag3 || flag2) ? "12B" : "27B");
 		string text8 = ((flag4 && text == "unloaded") ? "" : (text7 + " " + text));
 		string text9 = ((text == "loaded") ? "Unload before switching models." : "");
 		JsonElement value5;
