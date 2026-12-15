@@ -6,6 +6,7 @@ from http.client import HTTPConnection, HTTPException
 FIELDS=('Ollama','WhisperSubs','HEVC encoding','PhotoPrism','Nextcloud','Training lease','Transition','Ollama update','Monitoring','Last event','Controller health','Backend version','Staged backend','AI availability')
 MODES=('normal','maintenance','training')
 RESIDENCY_STATES=('unloaded','loading','loaded','unloading','recovering','failed')
+CONTEXT_CHANGES=('residency-context-64k','residency-context-128k')
 RP_LOADS=('residency-load-rp',) + tuple(f'residency-load-rp-mtp{i}' for i in range(1,5))
 PROFILE_FIELDS=('profile','target','pocketrisu','draft')
 
@@ -80,6 +81,10 @@ def present(status,telemetry):
             number=residency.get(key)
             if type(number) in (int,float) and 0<=number<=maximum:result['residency'][key]=number
         model_status(residency,result['residency'])
+        if (residency.get('quick_context') is True and residency['state']=='loaded'
+                and residency.get('profile')==residency.get('target')=='large'
+                and result['residency'].get('context') in (65536,131072)):
+            result['residency']['quick_context']=True
     return result
 
 def running_27b():
@@ -148,7 +153,7 @@ class LeaseStore:
     def released(self):self.token.unlink();self.intent.unlink()
 
 def command(client,store,action):
-    residency_actions=('residency-load','residency-load-64k','residency-load-128k','residency-unload',*RP_LOADS)
+    residency_actions=('residency-load','residency-load-64k','residency-load-128k','residency-unload',*RP_LOADS,*CONTEXT_CHANGES)
     if action not in ('normal','maintenance','acquire','release','ai-disable','ai-enable',*residency_actions):raise ValueError('Unsupported action')
     s=observe(client)
     if action in residency_actions:
@@ -157,7 +162,8 @@ def command(client,store,action):
                 or s['details']['Training lease']!='None recorded' or store.status()!='None'
                 or s['details']['Ollama update'] not in ('No transaction database','No pending intent')
                 or not residency or residency['can_change'] is not True
-                or residency['action'] != ('unload' if action=='residency-unload' else 'load')
+                or (action in CONTEXT_CHANGES and not residency.get('quick_context'))
+                or (action not in CONTEXT_CHANGES and residency['action'] != ('unload' if action=='residency-unload' else 'load'))
                 or (action in RP_LOADS and residency.get('rp_selection') is not True)
                 or (action in ('residency-load-64k','residency-load-128k')
                     and residency.get('context_selection') is not True)):

@@ -1,0 +1,128 @@
+Apply from the AWAC installation directory with the controller stopped:
+git -c core.autocrlf=false apply <path-to-controller.patch>
+
+--- a/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_requests.py
++++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_requests.py
+@@ -10,5 +10,6 @@
+ LOAD_CONTEXTS = {'residency-load-64k': 65536, 'residency-load-128k': 131072}
+ RP_ACTIONS = {'residency-load-rp': 0, **{f'residency-load-rp-mtp{n}': n for n in range(1, 5)}}
+-RESIDENCY_ACTIONS = frozenset(RP_ACTIONS) | frozenset(LOAD_CONTEXTS) | {'residency-load', 'residency-unload'}
++CONTEXT_CHANGES = {'residency-context-64k': 65536, 'residency-context-128k': 131072}
++RESIDENCY_ACTIONS = frozenset(CONTEXT_CHANGES) | frozenset(RP_ACTIONS) | frozenset(LOAD_CONTEXTS) | {'residency-load', 'residency-unload'}
+ PRESSURE_RAM_MIB = 1536
+ PRESSURE_VRAM_MIB = 1024
+@@ -244,5 +245,12 @@
+         if action not in RESIDENCY_ACTIONS:
+             raise ValueError('Unsupported residency command')
+-        if action in RP_ACTIONS:
++        if action in CONTEXT_CHANGES:
++            with self.lock:
++                if (self.closed or self.state != 'loaded' or self.target != 'large'
++                        or not self.desired or (self.future is not None and not self.future.done())
++                        or self.allowed() is not True):
++                    raise RuntimeError('27B is not ready for a context change')
++                self.context = self.configure_context(CONTEXT_CHANGES[action])
++        elif action in RP_ACTIONS:
+             self.request_rp(RP_ACTIONS[action])
+         else:
+--- a/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_runtime.py
++++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_runtime.py
+@@ -190,7 +190,6 @@
+     def _configure_large_context(self, context=None):
+         context = self.default_large_context if context is None else context
+-        self.settings['rtx-27b']['context'] = context
+-        self.settings['rtx-27b']['microbatch'] = 128 if context == 131072 else 64
+-        self.settings['rtx-27b']['mtp'] = context == 131072
++        # Keep the approved 128K MTP runner resident. Each new route snapshots its limit.
++        self.settings['rtx-27b'].update(context=131072, microbatch=128, mtp=True)
+         self.endpoints.large_context = context
+         return context
+@@ -385,5 +384,5 @@
+         result = (requests.status() if requests is not None else
+                   {'state': 'unloaded', 'desired': False, 'can_change': False})
+-        result.update(context_selection=True, rp_revision='RP1',
++        result.update(context_selection=True, quick_context=True, rp_revision='RP1',
+                       rp_policy_revision=RP_POLICY_REVISION,
+                       rp_ram_percent=RP_RAM_PERCENT,
+--- a/state/native-residency/code-rp-gemma4-12b-q5-v1/native_endpoint.py
++++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/native_endpoint.py
+@@ -80,4 +80,7 @@
+         if committed and committed['profile'] == 'normal' and 'rtx-4b' in self.metadata:
+             catalog[MODEL_4B] = self.metadata['rtx-4b']
++        if MODEL_27B in catalog and self.large_context:
++            entry = catalog[MODEL_27B]
++            catalog[MODEL_27B] = dict(entry, details=dict(entry['details'], context_length=self.large_context))
+         return catalog
+ 
+@@ -113,5 +116,6 @@
+             self._inflight[backend] += 1
+         try:
+-            yield record.port, record.token, record.context
++            limit = self.large_context if model == MODEL_27B else None
++            yield record.port, record.token, limit or record.context
+         finally:
+             with cv:
+@@ -146,5 +150,6 @@
+             if allocated is not None and backend in endpoints:
+                 metadata = self.metadata.get(backend, self.metadata[model])
+-                result.append(dict(metadata, context_length=endpoints[backend].context,
++                limit = self.large_context if model == MODEL_27B else None
++                result.append(dict(metadata, context_length=limit or endpoints[backend].context,
+                                    size_vram=allocated, expires_at=expires, device=placement['device'],
+                                    residency_epoch=committed['epoch']))
+--- a/state/native-residency/code-rp-gemma4-12b-q5-v1/gateway.py
++++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/gateway.py
+@@ -31,4 +31,25 @@
+     'ultra': (12288, 24576),
+ }
++
++
++def limit_generation(conn, headers, upstream, context):
++    # Count with the resident tokenizer, including chat template, tools and images.
++    chat = 'messages' in upstream
++    path = '/v1/chat/completions/input_tokens' if chat else '/tokenize'
++    body = upstream if chat else {'content': upstream['prompt'], 'add_special': True, 'parse_special': True}
++    conn.request('POST', path, body=json.dumps(body), headers=headers)
++    with conn.getresponse() as response:
++        if response.status != 200:
++            response.read()
++            return False
++        count = json.load(response)
++    used = count['input_tokens'] if chat else len(count['tokens'])
++    remaining = context - used
++    if remaining <= 0:
++        return False
++    limit = upstream.get('max_tokens', -1)
++    if type(limit) is not int or limit <= 0 or limit > remaining:
++        upstream['max_tokens'] = remaining
++    return True
+ 
+ 
+@@ -361,4 +382,9 @@
+                             self.selected_effort = effort
+                             encoded = json.dumps(upstream, allow_nan=False)
++                        capped = model == MODEL_27B and context == 65536
++                        if capped:
++                            if not limit_generation(conn, headers, upstream, context):
++                                return self.error_json(400, 'INVALID_CHAT', 'Check prompt format and 64K context limit')
++                            encoded = json.dumps(upstream, allow_nan=False)
+                         if effort == 'ultra':
+                             if openai and upstream['stream']:
+@@ -370,4 +396,8 @@
+                             conn.close()
+                             upstream['messages'] = review_messages(upstream['messages'], draft)
++                            if capped and not limit_generation(conn, headers, upstream, context):
++                                if started:
++                                    raise ValueError('Review exceeds context')
++                                return self.error_json(400, 'CONTEXT_LIMIT', 'Review exceeds 64K context')
+                             encoded = json.dumps(upstream, allow_nan=False)
+                         conn.request('POST', upstream_path, body=encoded, headers=headers)
+--- a/Start-AWACController.ps1
++++ b/Start-AWACController.ps1
+@@ -61,5 +61,5 @@
+         if hashlib.sha256((root/(name+'.py')).read_bytes()).hexdigest().upper()!=digest:
+             raise RuntimeError('Native runtime dependency fingerprint changed: '+name)
+-    native_pins={'storage_acceptance': '41846A72E8D0714ACB4E96C7F091808638E6C8E8E7E89D07021DE4938A87A5C9', 'native_chat': '600F35CA594EDF7698C9C95764B5DBED37E57004071FC588968CF6ED46A13656', 'residency_control': 'CC6491F4D4BB11065FCBC5F09758083ED4C6991ED933848F86B81C5446707E68', 'native_endpoint': 'A1DC634594CE510BFD8EE2F0705688D052C8E3D36601EF3F329ADC35AE280CAA', 'native_job': '0D8C9BE8849CFDDDEE492F5E634FD48A6EE2D64DD83491E7F3E28E8B859C1A64', 'runner_profile': '7FB13BE47C9CDB17D8A989300D94578C393FA868F98C8451F2C3434C184537F0', 'native_runner': 'BF24E27D6BB2EC24EF95BDBD39B4A171AD0044C09107A7E55856364092AE8BCC', 'residency_inputs': '3D09D7CAC66BA9F6A851B0B384043F7C68D50E13BDC8032D4925ECDF2469D6C3', 'residency_journal': 'DB0A9EED6F9A3C0C2F4F4F319C0948BD56AB8F53482F693574D355D736F6780D', 'residency_transition': 'B8F59E79A06D7656A733A9DC07060C4FCF58DAF326960132EECF1291E5C5611D', 'residency_client': 'F4A64ADC51D1D73E2902D98E011947FBA637B820E941B69525D5BE9EFB4310F7', 'residency_requests': '3101D8BB918A49A8AC289334FBB77134F10294BF2227266CF4D37AAA2DDE56C5', 'gateway': '3166E181DAEA9364E755885F9497886DF54BBFE8AB939AA2F044CD55B761FEEF', 'pocketrisu': '18EFA722A890955DD628599D151384342356ACD87F985AAEDCF4EE2CA2551536', 'residency_runtime': '2D871F2DBDE8DC3A53D27B0872877EFAF064D44E2B8294EB47AE41BF1C748612', 'production_native_factory': '131D7371E7DCADCAC5AC04E6D907079F5AED02C632B2A06113DB7221BE77F3C4', 'relay_projection_image': '4C3232EA55F46DE14DC33C7B946EC8B2E9800F7119FDDC56F765C10514BDAE75', 'native_27b_benchmark': '1829BC3A0C74A90B66F45A40AB081377452C5627416EC16180592A15C5CFFEA1', 'benchmark_requests': '1E1C85E75C942A307960A53221CE8EC8D77FADB2318196F9C6255C04A66ED37B', 'benchmark_worker': 'E0E9BB0FA16CC73B469AE95AA53E1585DA8C1176C9C6FE5E33216291A7AC7C67'}
++    native_pins={'storage_acceptance': '41846A72E8D0714ACB4E96C7F091808638E6C8E8E7E89D07021DE4938A87A5C9', 'native_chat': '600F35CA594EDF7698C9C95764B5DBED37E57004071FC588968CF6ED46A13656', 'residency_control': 'CC6491F4D4BB11065FCBC5F09758083ED4C6991ED933848F86B81C5446707E68', 'native_endpoint': '74A29EA56A4DF6C3F835EB8EB891699B8DB721F2BD04C319E34AB69AE4C3E5AB', 'native_job': '0D8C9BE8849CFDDDEE492F5E634FD48A6EE2D64DD83491E7F3E28E8B859C1A64', 'runner_profile': '7FB13BE47C9CDB17D8A989300D94578C393FA868F98C8451F2C3434C184537F0', 'native_runner': 'BF24E27D6BB2EC24EF95BDBD39B4A171AD0044C09107A7E55856364092AE8BCC', 'residency_inputs': '3D09D7CAC66BA9F6A851B0B384043F7C68D50E13BDC8032D4925ECDF2469D6C3', 'residency_journal': 'DB0A9EED6F9A3C0C2F4F4F319C0948BD56AB8F53482F693574D355D736F6780D', 'residency_transition': 'B8F59E79A06D7656A733A9DC07060C4FCF58DAF326960132EECF1291E5C5611D', 'residency_client': 'F4A64ADC51D1D73E2902D98E011947FBA637B820E941B69525D5BE9EFB4310F7', 'residency_requests': 'E23EC33B15DFF3B32E5389845988FD1CA329755321BB68E6455A389E12BD827E', 'gateway': 'C016A8F8702EAFAC4D9321E61ADC140C0D375800BABF39DB705E5FB4BEA12580', 'pocketrisu': '18EFA722A890955DD628599D151384342356ACD87F985AAEDCF4EE2CA2551536', 'residency_runtime': 'F22FA41B68526DB855417AFC217A6312AFD7DDCB257CC62FEDEBAE361FC5060C', 'production_native_factory': '131D7371E7DCADCAC5AC04E6D907079F5AED02C632B2A06113DB7221BE77F3C4', 'relay_projection_image': '4C3232EA55F46DE14DC33C7B946EC8B2E9800F7119FDDC56F765C10514BDAE75', 'native_27b_benchmark': '1829BC3A0C74A90B66F45A40AB081377452C5627416EC16180592A15C5CFFEA1', 'benchmark_requests': '1E1C85E75C942A307960A53221CE8EC8D77FADB2318196F9C6255C04A66ED37B', 'benchmark_worker': 'E0E9BB0FA16CC73B469AE95AA53E1585DA8C1176C9C6FE5E33216291A7AC7C67'}
+     for name,digest in native_pins.items():
+         path=root/'state'/'native-residency'/'code-rp-gemma4-12b-q5-v1'/(name+'.py'); raw=path.read_bytes()

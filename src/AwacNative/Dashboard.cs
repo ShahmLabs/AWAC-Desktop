@@ -182,6 +182,8 @@ public sealed class Dashboard : Window
 
 	private bool residencyWillUnload;
 
+	private int liveContext;
+
 	private bool residencyCanChange;
 
 	private readonly Dictionary<string, TextBlock> workloadBadges = new Dictionary<string, TextBlock>();
@@ -505,6 +507,8 @@ public sealed class Dashboard : Window
 		};
 		stackPanel6.Children.Add(wrapPanel3);
 		AutomationProperties.SetName((DependencyObject)(object)residencyContext, "27B context length");
+		context64.Click += async delegate { await ChangeContext(65536); };
+		context128.Click += async delegate { await ChangeContext(131072); };
 		residencyContext.Children.Add(context64);
 		residencyContext.Children.Add(context128);
 		wrapPanel3.Children.Add(residencyContext);
@@ -628,20 +632,28 @@ public sealed class Dashboard : Window
 		choices.Children.Add(trayMode);
 		choices.Children.Add(taskbarMode);
 		choices.Children.Add(radioButton);
-		using (RegistryKey registryKey = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run"))
+		void RestoreStartup()
 		{
+			using RegistryKey registryKey = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 			string text = registryKey?.GetValue("AWAC.Native") as string;
 			startup.IsChecked = !string.IsNullOrWhiteSpace(text);
 			trayMode.IsChecked = text?.EndsWith(" --tray", StringComparison.Ordinal) ?? true;
 			taskbarMode.IsChecked = text?.EndsWith(" --minimized", StringComparison.Ordinal) ?? false;
 			radioButton.IsChecked = text != null && trayMode.IsChecked != true && taskbarMode.IsChecked != true;
+			choices.IsEnabled = startup.IsChecked == true;
 		}
-		choices.IsEnabled = startup.IsChecked == true;
+		RestoreStartup();
 		stackPanel9.Children.Add(startup);
 		stackPanel9.Children.Add(choices);
 		stackPanel9.Children.Add(T("The desktop is independent of the SYSTEM controller. Startup points to the current desktop executable.", 13.0, Muted));
 		System.Windows.Controls.Button button4 = MakeButton("Apply desktop startup preference");
-		stackPanel9.Children.Add(button4);
+		var cancelStartup = MakeButton("Cancel");
+		cancelStartup.Click += delegate
+		{
+			RestoreStartup();
+			tabControl.SelectedIndex = 0;
+		};
+		stackPanel9.Children.Add(new WrapPanel { Children = { button4, cancelStartup } });
 		startup.Click += delegate
 		{
 			choices.IsEnabled = startup.IsChecked == true;
@@ -1427,7 +1439,7 @@ public sealed class Dashboard : Window
 		SetEnabled(control, flag2);
 		bool flag10 = liveBackend == "R11" && flag6 && flag5 && flag7 && aiPhase == "Enabled" && residencyCanChange;
 		SetEnabled(residencyButton, flag10 && (!residencyWillUnload || !roleplayUnload));
-		SetEnabled(residencyContext, residencyButton.IsEnabled && !residencyWillUnload);
+		SetEnabled(residencyContext, residencyButton.IsEnabled && (!residencyWillUnload || liveContext != 0));
 		SetEnabled(roleplayButton, flag10 && rpControls.Visibility == Visibility.Visible && (!residencyWillUnload || roleplayUnload));
 		SetEnabled(draftSelector, roleplayButton.IsEnabled && !residencyWillUnload);
 		if (mode == "maintenance" || mode == "training" || ModePresentation.IsModeAction(sending ? pendingAction : "") || ModePresentation.IsTransition(current) || flag)
@@ -1448,6 +1460,7 @@ public sealed class Dashboard : Window
 	{
 		residencyCanChange = false;
 		residencyWillUnload = false;
+		liveContext = 0;
 		roleplayUnload = false;
 		if (observation.ValueKind != JsonValueKind.Object || !observation.TryGetProperty("residency", out var value) || value.ValueKind != JsonValueKind.Object)
 		{
@@ -1534,6 +1547,10 @@ public sealed class Dashboard : Window
 		string text13 = (value.TryGetProperty("context", out value8) ? $"{value8.GetInt32() / 1024}K" : "");
 		if (text3 == "large" && text == "loaded")
 		{
+			if (value.TryGetProperty("quick_context", out var quick) && quick.ValueKind == JsonValueKind.True)
+			{
+				liveContext = value8.GetInt32();
+			}
 			if (text13 == "64K")
 			{
 				context64.IsChecked = true;
@@ -1573,15 +1590,25 @@ public sealed class Dashboard : Window
 		}
 	}
 
+	private async Task ChangeContext(int context)
+	{
+		if (sending || !residencyContext.IsEnabled || liveContext == 0 || liveContext == context)
+		{
+			return;
+		}
+		await SendResidency(context == 65536 ? "residency-context-64k" : "residency-context-128k");
+	}
+
 	private async Task RequestResidency(bool roleplay)
 	{
 		if (sending || !(roleplay ? roleplayButton : residencyButton).IsEnabled)
 		{
 			return;
 		}
+		string action;
 		if (residencyWillUnload)
 		{
-			pendingAction = "residency-unload";
+			action = "residency-unload";
 		}
 		else if (roleplay)
 		{
@@ -1590,12 +1617,18 @@ public sealed class Dashboard : Window
 			{
 				return;
 			}
-			pendingAction = ((selectedIndex == 0) ? "residency-load-rp" : $"residency-load-rp-mtp{selectedIndex}");
+			action = ((selectedIndex == 0) ? "residency-load-rp" : $"residency-load-rp-mtp{selectedIndex}");
 		}
 		else
 		{
-			pendingAction = ((residencyContext.Visibility != Visibility.Visible) ? "residency-load" : ((context128.IsChecked == true) ? "residency-load-128k" : "residency-load-64k"));
+			action = ((residencyContext.Visibility != Visibility.Visible) ? "residency-load" : ((context128.IsChecked == true) ? "residency-load-128k" : "residency-load-64k"));
 		}
+		await SendResidency(action);
+	}
+
+	private async Task SendResidency(string action)
+	{
+		pendingAction = action;
 		sending = true;
 		RequestSnapshot();
 		residencyFeedback.Visibility = Visibility.Collapsed;
