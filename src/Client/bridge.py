@@ -276,7 +276,8 @@ def stream(client,store):
         status=recent('status')
         telemetry=recent('telemetry')
         progress=recent('progress')
-        if isinstance(progress,dict) and progress.get('state') in ('loading','unloading','recovering'):
+        if (isinstance(progress,dict) and progress.get('state') in RESIDENCY_STATES
+                and (not telemetry or latest['progress'][0]>=latest['telemetry'][0])):
             telemetry={**(telemetry or {}),'Native residency':progress}
         result=present(status,telemetry)
         residency=result.get('residency')

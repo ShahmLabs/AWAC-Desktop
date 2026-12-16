@@ -1185,7 +1185,7 @@ public sealed class Dashboard : Window
 		}
 	}
 
-	private void Delayed(bool modelLive = false)
+	private void Delayed()
 	{
 		ready = false;
 		current = "Reconnecting";
@@ -1203,7 +1203,7 @@ public sealed class Dashboard : Window
 			lease.Text = "Training ownership unavailable";
 			foreach (var value in details.Values) value.Text = "Unavailable";
 			UpdateVersions("Unavailable", "Unavailable", false);
-			if (!modelLive) UpdateResidency(default);
+			UpdateResidency(default);
 		}
 		RefreshWorkloads();
 		RefreshControls();
@@ -1214,20 +1214,23 @@ public sealed class Dashboard : Window
 		if (!rootElement.GetProperty("verified").GetBoolean())
 		{
 			bool modelLive = rootElement.TryGetProperty("residency", out var model);
-			if (modelLive && S(model, "state") is "loading" or "unloading" or "recovering")
+			if (modelLive)
 			{
 				ready = false;
-				current = "Model " + S(model, "state");
+				current = S(model, "state") switch
+				{
+					"loading" or "unloading" or "recovering" => "Model " + S(model, "state"),
+					_ => "Partial status"
+				};
 				needsFreshObservation = false;
 				verificationAction = "";
 				UpdateResidency(rootElement);
-				connection.Text = "Live model progress  ·  " + DateTime.Now.ToString("HH:mm:ss");
+				connection.Text = "Live model status  ·  " + DateTime.Now.ToString("HH:mm:ss");
 				subtitle.Text = "Waiting for full controller status";
 				RefreshControls();
 				return;
 			}
-			if (modelLive) UpdateResidency(rootElement);
-			Delayed(modelLive);
+			Delayed();
 			return;
 		}
 		lastVerified = Environment.TickCount64;
@@ -1551,6 +1554,11 @@ public sealed class Dashboard : Window
 		JsonElement value5;
 		string text10 = (value.TryGetProperty("stage", out value5) ? (value5.GetString() ?? "") : "");
 		var stage = text10.Split(':', 2);
+		if (stage[0] is "restore" or "rollback")
+		{
+			text8 = "";
+			text6 = "";
+		}
 		if (stage.Length == 2)
 		{
 			text10 = stage[0] switch
@@ -1560,7 +1568,8 @@ public sealed class Dashboard : Window
 				"verify" => "Verifying " + stage[1],
 				"route" => "Switching to " + stage[1],
 				"release" => "Releasing " + stage[1],
-				"rollback" => "Restoring " + stage[1],
+				"rollback" => "Restoring 4B",
+				"restore" => "Restoring normal placement",
 				_ => text10
 			};
 		}
@@ -1569,7 +1578,7 @@ public sealed class Dashboard : Window
 		JsonElement value7;
 		string text12 = (value.TryGetProperty("elapsed_seconds", out value7) ? $" · {value7.GetDouble():0}s" : "");
 		JsonElement value8;
-		string text13 = (value.TryGetProperty("context", out value8) ? $"{value8.GetInt32() / 1024}K" : "");
+		string text13 = (value.TryGetProperty("context", out value8) && text8 != "" ? $"{value8.GetInt32() / 1024}K" : "");
 		if (text3 == "large" && text == "loaded")
 		{
 			if (value.TryGetProperty("quick_context", out var quick) && quick.ValueKind == JsonValueKind.True)
