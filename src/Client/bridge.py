@@ -14,7 +14,7 @@ def model_status(raw, result):
     """The controller's verified placement and its requested target may differ."""
     if not any(key in raw for key in PROFILE_FIELDS):
         return  # Unmodified R11 still supports the existing coding controls.
-    if (raw.get('profile') not in ('normal','intel','large','rp','rp-intel')
+    if (raw.get('profile') not in ('normal','intel','compact','large','rp','rp-intel')
             or raw.get('target') not in ('normal','large','rp')
             or type(raw.get('pocketrisu')) is not bool
             or type(raw.get('draft')) is not int or raw['draft'] not in range(5)):
@@ -22,6 +22,7 @@ def model_status(raw, result):
         return
     result.update({key:raw[key] for key in PROFILE_FIELDS})
     result['rp_selection']=True
+    if raw.get('compact_4b') is True:result['compact_4b']=True
     profile=raw['profile']
     if raw['state']=='failed':
         # A failed load may leave a model resident. Never admit another

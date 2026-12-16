@@ -9,14 +9,17 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +from residency_diagnostics import Incident, current, tracking
  import logging
  import threading
-@@ -10,5 +11,6 @@
+@@ -10,7 +11,8 @@
  LOAD_CONTEXTS = {'residency-load-64k': 65536, 'residency-load-128k': 131072}
  RP_ACTIONS = {'residency-load-rp': 0, **{f'residency-load-rp-mtp{n}': n for n in range(1, 5)}}
 -RESIDENCY_ACTIONS = frozenset(RP_ACTIONS) | frozenset(LOAD_CONTEXTS) | {'residency-load', 'residency-unload'}
 +CONTEXT_CHANGES = {'residency-context-64k': 65536, 'residency-context-128k': 131072}
 +RESIDENCY_ACTIONS = frozenset(CONTEXT_CHANGES) | frozenset(RP_ACTIONS) | frozenset(LOAD_CONTEXTS) | {'residency-load', 'residency-unload'}
  PRESSURE_RAM_MIB = 1536
- PRESSURE_VRAM_MIB = 1024
+-PRESSURE_VRAM_MIB = 1024
++PRESSURE_VRAM_MIB = 1536
+ CRITICAL_RAM_MIB = 512
+ CRITICAL_VRAM_MIB = 256
 @@ -42,4 +44,5 @@
          self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='awac-residency')
          self.future = None
@@ -146,15 +149,40 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +            self.lifecycle.failure = None
          self._configure_large_context()
          self.requests = ResidencyRequests(self._handoff, self._allowed, configure_context=self._configure_large_context)
-@@ -283,4 +292,8 @@
-             if profile in RP_PROFILES or self.journal.active()['profile'] in RP_PROFILES:
+@@ -284,4 +293,8 @@
                  return self._rp_switch(profile, progress)
-+
+ 
 +            if profile == 'large' and self.journal.active()['profile'] == 'large':
 +                return recover_backends(self.journal, self.renewal, self.endpoints, self.runners,
 +                                        self.settings, True, self.verify_release, self.free_vram, progress)
- 
++
              def handoff(target):
+                 return handoff_profile(self.journal, self.renewal, self.endpoints, self.runners,
+@@ -296,5 +309,5 @@
+                     try:
+                         current = self.journal.active()
+-                        if (not self.renewal.fault and current is not None and current['profile'] == 'intel'
++                        if (not self.renewal.fault and current is not None and current['profile'] == 'compact'
+                                 and 'rtx-27b' not in self.endpoints.endpoints
+                                 and self.verify_release('rtx-27b', current) is True):
+@@ -319,7 +332,7 @@
+                 # Re-verify both placements without touching the frontend.
+                 return self._rp_switch(current['profile'] if desired else 'normal', progress)
+-            if current['profile'] in ('large', 'intel') and not desired:
+-                intel = crashed_backends(current, self.endpoints, self.runners, True)
+-                if 'intel-4b' in intel:
++            if current['profile'] in ('large', 'compact') and not desired:
++                failed = crashed_backends(current, self.endpoints, self.runners, True)
++                if 'rtx-4b-small' in failed:
+                     progress('restore:rtx-4b')
+                     result = switch_profile(self.journal, self.renewal, self.endpoints, self.runners,
+@@ -340,5 +353,5 @@
+             def needs_recovery(desired):
+                 current = self.journal.active()
+-                return current is not None and (current['profile'] in ('large', 'intel', 'rp', 'rp-intel') and not desired
++                return current is not None and (current['profile'] in ('large', 'compact', 'rp', 'rp-intel') and not desired
+                                                 or crashed_backends(current, self.endpoints, self.runners, desired))
+ 
 @@ -374,9 +387,12 @@
                                                   resident_vram=resident_vram, reserve=self.journal.vram_reserve_mib)
  
@@ -174,7 +202,7 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
          result = (requests.status() if requests is not None else
                    {'state': 'unloaded', 'desired': False, 'can_change': False})
 -        result.update(context_selection=True, rp_revision='RP1',
-+        result.update(context_selection=True, quick_context=True, rp_revision='RP1',
++        result.update(context_selection=True, quick_context=True, compact_4b=True, rp_revision='RP1',
                        rp_policy_revision=RP_POLICY_REVISION,
                        rp_ram_percent=RP_RAM_PERCENT,
 @@ -399,4 +415,6 @@
@@ -216,6 +244,33 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +        failed = (*failed, 'rtx-27b')
      if not failed:
          return current
+@@ -60,5 +64,5 @@
+     epoch = None
+     try:
+-        for backend in ('rtx-4b', 'intel-4b', 'rtx-27b'):
++        for backend in ('rtx-4b', 'rtx-4b-small', 'intel-4b', 'rtx-27b'):
+             if backend not in failed:
+                 continue
+@@ -211,9 +215,9 @@
+     if current['profile'] != profile:
+         if current['profile'] == 'normal':
+-            current = activate('intel', 'intel-4b')
++            current = activate('compact', 'rtx-4b-small')
+         elif current['profile'] == 'large':
+-            current = activate('intel')
+-        if current['profile'] != 'intel':
+-            raise RuntimeError('The Intel 4B handoff profile is not active')
++            current = activate('compact')
++        if current['profile'] != 'compact':
++            raise RuntimeError('The compact 4B handoff profile is not active')
+         if profile == 'large':
+             retire('rtx-4b', current)
+@@ -223,4 +227,4 @@
+             current = activate('normal', 'rtx-4b')
+     if profile == 'normal':
+-        retire('intel-4b', current)
++        retire('rtx-4b-small', current)
+     return current
 --- a/state/native-residency/code-rp-gemma4-12b-q5-v1/native_endpoint.py
 +++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/native_endpoint.py
 @@ -54,5 +54,5 @@
@@ -225,9 +280,11 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +                and (not self.large_requested() or 'rtx-27b' not in self.endpoints)):
              return self.large_context
          return None
-@@ -80,4 +80,7 @@
+@@ -80,4 +80,9 @@
          if committed and committed['profile'] == 'normal' and 'rtx-4b' in self.metadata:
              catalog[MODEL_4B] = self.metadata['rtx-4b']
++        if committed and committed['profile'] in ('large', 'compact') and 'rtx-4b-small' in self.metadata:
++            catalog[MODEL_4B] = self.metadata['rtx-4b-small']
 +        if MODEL_27B in catalog and self.large_context:
 +            entry = catalog[MODEL_27B]
 +            catalog[MODEL_27B] = dict(entry, details=dict(entry['details'], context_length=self.large_context))
@@ -278,7 +335,15 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +            self.stop(incident)
              raise
  
-@@ -261,7 +272,18 @@
+@@ -232,5 +243,6 @@
+         _verify_placement(identity['device'], text, rows, nvidia_pid, luid,
+                           no_host=load_mode == 'dio', strict_weights=strict_weights,
+-                          production_mtp=mtp and strict_weights, text_only=identity['model'] == MODEL_RP)
++                          production_mtp=mtp and strict_weights, text_only=identity['model'] == MODEL_RP,
++                          cpu_projector=self.worker['backend'] == 'rtx-4b-small')
+         if not re.search(rf'\bn_ctx_slot\s*=\s*{endpoint.context}\b', text):
+             raise RuntimeError('Native runner context differs from the approved profile')
+@@ -261,7 +273,18 @@
          return dict(identity, ready=True) == committed_identity and process.poll() is not None
  
 -    def stop(self):
@@ -298,6 +363,27 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +                             stderr=stderr_tail(self.key_file.with_suffix('.log')), **self.worker)
              self.job = None
              self._live = None
+@@ -273,5 +296,5 @@
+ 
+ def _verify_placement(device, text, rows, nvidia_pid=None, luid=None, *,
+-                      no_host=False, strict_weights=False, production_mtp=False, text_only=False):
++                      no_host=False, strict_weights=False, production_mtp=False, text_only=False, cpu_projector=False):
+     layers = re.findall(r'offloaded\s+(\d+)/(\d+)\s+layers to GPU', text)
+     if not layers or any(loaded == '0' or loaded != total for loaded,total in layers):
+@@ -280,5 +303,5 @@
+         if not re.search(rf'\b{re.escape(device)}\s+{resource} buffer size\b', text):
+             raise RuntimeError('Native GPU model or KV placement is unverified')
+-    projector_device = 'CPU' if production_mtp else device
++    projector_device = 'CPU' if production_mtp or cpu_projector else device
+     if text_only:
+         if (device != 'CUDA0' or not strict_weights or not no_host
+@@ -364,5 +387,5 @@
+     if len(projector) != (0 if text_only else 1):
+         raise RuntimeError('Native projector allocation size is unverified')
+-    if not text_only and not production_mtp:
++    if not text_only and projector_device == 'CUDA0':
+         cuda.append(float(projector[0]))
+     mib = 1024**2
 --- a/state/production_host_acceptance.py
 +++ b/state/production_host_acceptance.py
 @@ -600,5 +600,6 @@
@@ -308,6 +394,13 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +                                         else 'controller drain')
  
                      def close():
+@@ -871,5 +872,5 @@
+                     return acceptance_ingress(sid,r['open'])
+                 if (storage_owned and action=='native-storage-acceptance-runner-exit'
+-                        and set(r)=={'action','backend'} and r['backend'] in ('rtx-4b','intel-4b','rtx-27b')):
++                        and set(r)=={'action','backend'} and r['backend'] in ('rtx-4b','intel-4b','rtx-4b-small','rtx-27b')):
+                     return acceptance_runner_exit(sid,r['backend'])
+                 if storage_owned and r=={'action':'maintenance'} and acceptance.interrupted():
 @@ -887,5 +888,5 @@
                              or reservation.active() or gate.pending_update()):
                          raise RuntimeError('AWAC does not permit native residency changes')
@@ -411,9 +504,115 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +                Incident('gateway', model, context).log('stream_interrupted', error)
              if ultra_stream:
                  try:
+--- a/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_control.py
++++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_control.py
+@@ -9,10 +9,10 @@
+ _PROFILES = {
+     'normal': {MODEL_4B: 'rtx-4b'},
+-    'intel': {MODEL_4B: 'intel-4b'},
++    'compact': {MODEL_4B: 'rtx-4b-small'},
+     'rp': {MODEL_RP: 'rtx-rp', MODEL_4B: 'rtx-4b-rp'},
+     'rp-intel': {MODEL_RP: 'rtx-rp', MODEL_4B: 'intel-4b'},
+-    'large': {MODEL_27B: 'rtx-27b', MODEL_4B: 'intel-4b'},
++    'large': {MODEL_27B: 'rtx-27b', MODEL_4B: 'rtx-4b-small'},
+ }
+-_HANDOFFS = {('normal', 'intel'), ('intel', 'large'), ('large', 'intel'), ('intel', 'normal')}
++_HANDOFFS = {('normal', 'compact'), ('compact', 'large'), ('large', 'compact'), ('compact', 'normal')}
+ 
+ 
+--- a/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_journal.py
++++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_journal.py
+@@ -123,7 +123,7 @@
+ 
+     def _verify_handoff(self, profile, placements, reserve, outgoing):
+-        release_only = (reserve is None and profile == 'intel' and outgoing is not None
++        release_only = (reserve is None and profile == 'compact' and outgoing is not None
+                         and outgoing['profile'] == 'large'
+-                        and placements == {'intel-4b': outgoing['placements']['intel-4b']})
++                        and placements == {'rtx-4b-small': outgoing['placements']['rtx-4b-small']})
+         self._verify(profile, placements, reserve, release_only=release_only)
+ 
+--- a/state/native-residency/code-rp-gemma4-12b-q5-v1/runner_profile.py
++++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/runner_profile.py
+@@ -7,9 +7,9 @@
+ 
+ 
+-_MODELS = {'rtx-4b': MODEL_4B, 'intel-4b': MODEL_4B, 'rtx-4b-rp': MODEL_4B,
++_MODELS = {'rtx-4b': MODEL_4B, 'rtx-4b-small': MODEL_4B, 'intel-4b': MODEL_4B, 'rtx-4b-rp': MODEL_4B,
+            'rtx-rp': MODEL_RP, 'rtx-27b': MODEL_27B}
+-CONTEXT_4B = {'rtx-4b': 32768, 'intel-4b': 16384}
++CONTEXT_4B = {'rtx-4b': 32768, 'rtx-4b-small': 4096, 'intel-4b': 16384}
+ CONTEXT_4B['rtx-4b-rp'] = CONTEXT_4B['rtx-4b'] // 2
+-KV_4B = {'rtx-4b': 'f16', 'intel-4b': 'q8_0', 'rtx-4b-rp': 'q8_0'}
++KV_4B = {'rtx-4b': 'f16', 'rtx-4b-small': 'q4_0', 'intel-4b': 'q8_0', 'rtx-4b-rp': 'q8_0'}
+ RP_ASSISTANT = 'mtp-gemma-4-12B-it-Q8_0.gguf'
+ 
+@@ -66,14 +66,14 @@
+             backend != 'rtx-27b' or context != 8192 or strict_weights or load_mode == 'dio'):
+         raise ValueError('Requested runner flags do not match an approved screening or 128K MTP profile')
+-    if type(microbatch) is not int or (not rp and microbatch != 512 and (backend != 'rtx-27b' or microbatch not in (64, 128))):
++    if type(microbatch) is not int or (not rp and microbatch != (64 if backend == 'rtx-4b-small' else 512) and (backend != 'rtx-27b' or microbatch not in (64, 128))):
+         raise ValueError('Unapproved native microbatch size')
+     if strict_weights and backend not in ('rtx-27b', 'rtx-rp'):
+         raise ValueError('Strict weight placement requires an approved CUDA profile')
+-    cache = '256' if rp or (backend == 'rtx-27b' and context == 131072) else '2048'
++    cache = '256' if rp or backend == 'rtx-4b-small' or (backend == 'rtx-27b' and context == 131072) else '2048'
+     args = [
+         paths[0], '--model', paths[1], *([] if rp else ['--mmproj', paths[3]]), '--alias', model,
+         '--host', '127.0.0.1', '--port', str(port), '--api-key-file', paths[2],
+         '--offline', '--no-webui', '--jinja', '--no-context-shift',
+-        '--device', device, *([] if rp else ['--mmproj-device', 'none' if production_mtp else device]),
++        '--device', device, *([] if rp else ['--mmproj-device', 'none' if production_mtp or backend == 'rtx-4b-small' else device]),
+         '-ngl', '999', '-np', '1',
+         '--log-verbosity', '4',
+--- a/state/native-residency/code-rp-gemma4-12b-q5-v1/production_native_factory.py
++++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/production_native_factory.py
+@@ -24,5 +24,7 @@
+ PROJECTOR_27B = Path('D:\\Docker\\Maintenance\\Ollama-Hybrid-01\\benchmark-models\\DavidAU-TBrill-ColdFusion-IQ4_XS-c5d70cf08a2b\\mmproj-BF16.gguf')
+ PROJECTOR_27B_SHA256 = 'B0D8D89E9C9C90E0FB8CA74742D9D9BD7CC0F966A29B6F8C14227000EA6BD89E'
+-VRAM_RESERVE_MIB = 1024
++COMPACT_4B = SOLO_4B.with_name('Qwen3.5-4B-Q3_K_S-compact.gguf')
++COMPACT_4B_SHA256 = '04A40ECEA1C4CDB586E0CE970E574DB0BF619996F66C67DE166BF08A95180C37'
++VRAM_RESERVE_MIB = 1536
+ RP_VRAM_RESERVE_MIB = 2048
+ RP_PORTS = {'rtx-rp': 11441, 'rtx-4b-rp': 11442}
+@@ -114,5 +116,6 @@
+             # These additions are pinned by the factory's launcher hash. Keep approved.json unchanged.
+             drivers.update({backend: drivers['rtx-4b'] for backend in RP_PORTS})
+-            ports = {**ports, **RP_PORTS}
++            drivers['rtx-4b-small'] = drivers['rtx-4b']
++            ports = {**ports, **RP_PORTS, 'rtx-4b-small': 11443}
+             all_ports = (*ports.values(), spec['listen_port'])
+             if (len(set(all_ports)) != len(all_ports)
+@@ -231,5 +234,5 @@
+                     continue
+                 large = backend == 'rtx-27b'
+-                load_mode = 'dio' if large or backend == 'intel-4b' else 'mmap'
++                load_mode = 'dio' if large or backend in ('intel-4b', 'rtx-4b-small') else 'mmap'
+                 settings[backend] = dict(files[MODEL_27B if large else MODEL_4B], port=port,
+                                          context=131072 if large else CONTEXT_4B[backend],
+@@ -239,5 +242,5 @@
+                                          check=check_rp if backend == 'rtx-4b-rp' else free_vram)
+ 
+-            # Only the dedicated RTX profile has the extra weight budget. Keep the client alias stable.
++            # Both 4B placements keep the public model alias.
+             solo = verify_input(SOLO_4B, SOLO_4B_SHA256, protect, 4482403136)
+             settings['rtx-4b']['weights'] = str(solo)
+@@ -247,4 +250,11 @@
+                 size=base['size'] + solo.stat().st_size - Path(files[MODEL_4B]['weights']).stat().st_size,
+                 details=dict(base['details'], quantization_level='Q8_0'))
++
++            compact = verify_input(COMPACT_4B, COMPACT_4B_SHA256, protect, 1821559616)
++            settings['rtx-4b-small'].update(weights=str(compact), microbatch=64)
++            spec['metadata']['rtx-4b-small'] = dict(
++                base, digest=COMPACT_4B_SHA256.lower(),
++                size=base['size'] + compact.stat().st_size - Path(files[MODEL_4B]['weights']).stat().st_size,
++                details=dict(base['details'], quantization_level='Q3_K_S', context_length=4096))
+ 
+             verify_rp = make_rp_verifier(api, inputs.enter_context(ExitStack()))
 --- /dev/null
 +++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_diagnostics.py
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,112 @@
 +"""Safe, correlated records for native worker and readiness events."""
 +from contextlib import contextmanager
 +from contextvars import ContextVar
@@ -445,7 +644,9 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +        return 'readiness_timeout', 'Timed out waiting for model readiness.'
 +    if str(error) == 'Available physical RAM below 2 GiB':
 +        return 'memory_pressure', 'Available system RAM fell below 2 GiB.'
-+    if isinstance(error, MemoryError) or str(error).startswith('NVIDIA free dedicated VRAM '):
++    if re.fullmatch(r'NVIDIA free dedicated VRAM \d+ MiB is below the \d+ MiB reserve', str(error)):
++        return 'memory_pressure', str(error)
++    if isinstance(error, MemoryError):
 +        return 'memory_pressure', 'The worker failed a memory allocation or reserve check.'
 +    if str(error) == 'Native runner listener ownership mismatch':
 +        return 'listener_mismatch', 'Native runner listener ownership mismatch.'
@@ -530,7 +731,7 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
          if hashlib.sha256((root/(name+'.py')).read_bytes()).hexdigest().upper()!=digest:
              raise RuntimeError('Native runtime dependency fingerprint changed: '+name)
 -    native_pins={'storage_acceptance': '41846A72E8D0714ACB4E96C7F091808638E6C8E8E7E89D07021DE4938A87A5C9', 'native_chat': '600F35CA594EDF7698C9C95764B5DBED37E57004071FC588968CF6ED46A13656', 'residency_control': 'CC6491F4D4BB11065FCBC5F09758083ED4C6991ED933848F86B81C5446707E68', 'native_endpoint': 'A1DC634594CE510BFD8EE2F0705688D052C8E3D36601EF3F329ADC35AE280CAA', 'native_job': '0D8C9BE8849CFDDDEE492F5E634FD48A6EE2D64DD83491E7F3E28E8B859C1A64', 'runner_profile': '7FB13BE47C9CDB17D8A989300D94578C393FA868F98C8451F2C3434C184537F0', 'native_runner': 'BF24E27D6BB2EC24EF95BDBD39B4A171AD0044C09107A7E55856364092AE8BCC', 'residency_inputs': '3D09D7CAC66BA9F6A851B0B384043F7C68D50E13BDC8032D4925ECDF2469D6C3', 'residency_journal': 'DB0A9EED6F9A3C0C2F4F4F319C0948BD56AB8F53482F693574D355D736F6780D', 'residency_transition': 'B8F59E79A06D7656A733A9DC07060C4FCF58DAF326960132EECF1291E5C5611D', 'residency_client': 'F4A64ADC51D1D73E2902D98E011947FBA637B820E941B69525D5BE9EFB4310F7', 'residency_requests': '3101D8BB918A49A8AC289334FBB77134F10294BF2227266CF4D37AAA2DDE56C5', 'gateway': '3166E181DAEA9364E755885F9497886DF54BBFE8AB939AA2F044CD55B761FEEF', 'pocketrisu': '18EFA722A890955DD628599D151384342356ACD87F985AAEDCF4EE2CA2551536', 'residency_runtime': '2D871F2DBDE8DC3A53D27B0872877EFAF064D44E2B8294EB47AE41BF1C748612', 'production_native_factory': '131D7371E7DCADCAC5AC04E6D907079F5AED02C632B2A06113DB7221BE77F3C4', 'relay_projection_image': '4C3232EA55F46DE14DC33C7B946EC8B2E9800F7119FDDC56F765C10514BDAE75', 'native_27b_benchmark': '1829BC3A0C74A90B66F45A40AB081377452C5627416EC16180592A15C5CFFEA1', 'benchmark_requests': '1E1C85E75C942A307960A53221CE8EC8D77FADB2318196F9C6255C04A66ED37B', 'benchmark_worker': 'E0E9BB0FA16CC73B469AE95AA53E1585DA8C1176C9C6FE5E33216291A7AC7C67'}
-+    native_pins={'residency_diagnostics': 'B66CA988F9EC181385BF7D76A4F087FABB4BDCD0EA599A9379451A1C4A56A8D9', 'storage_acceptance': '41846A72E8D0714ACB4E96C7F091808638E6C8E8E7E89D07021DE4938A87A5C9', 'native_chat': '600F35CA594EDF7698C9C95764B5DBED37E57004071FC588968CF6ED46A13656', 'residency_control': 'CC6491F4D4BB11065FCBC5F09758083ED4C6991ED933848F86B81C5446707E68', 'native_endpoint': 'D8D9F6035ECA59D465AEADD12DB255F6073FC46EB2E70579A2081384EE63D697', 'native_job': '0D8C9BE8849CFDDDEE492F5E634FD48A6EE2D64DD83491E7F3E28E8B859C1A64', 'runner_profile': '7FB13BE47C9CDB17D8A989300D94578C393FA868F98C8451F2C3434C184537F0', 'native_runner': '3D2FB8D0EE95C7C66BD648128A4DEB4F899B5CB39FC6C881940244D477DFD4C5', 'residency_inputs': '3D09D7CAC66BA9F6A851B0B384043F7C68D50E13BDC8032D4925ECDF2469D6C3', 'residency_journal': 'DB0A9EED6F9A3C0C2F4F4F319C0948BD56AB8F53482F693574D355D736F6780D', 'residency_transition': 'FD4E83C12254A0A0D5FFAF064A384914733F0DEB32CD3B527B1440445AB5AFBB', 'residency_client': 'F4A64ADC51D1D73E2902D98E011947FBA637B820E941B69525D5BE9EFB4310F7', 'residency_requests': '76F9AF02BCB3B17800B599635637455CAC485CAAFDB0382E19ECA41CD29195C9', 'gateway': '51C0F21203EA4F38AB4021BDCB6F0B49209AD8DC9175CADF08D1D59D3F7C83AD', 'pocketrisu': '18EFA722A890955DD628599D151384342356ACD87F985AAEDCF4EE2CA2551536', 'residency_runtime': 'FCF3808324778F49DE520094389E5748C46DAEB364F3FC5A7D8753A120CB9DB2', 'production_native_factory': '131D7371E7DCADCAC5AC04E6D907079F5AED02C632B2A06113DB7221BE77F3C4', 'relay_projection_image': '4C3232EA55F46DE14DC33C7B946EC8B2E9800F7119FDDC56F765C10514BDAE75', 'native_27b_benchmark': '1829BC3A0C74A90B66F45A40AB081377452C5627416EC16180592A15C5CFFEA1', 'benchmark_requests': '1E1C85E75C942A307960A53221CE8EC8D77FADB2318196F9C6255C04A66ED37B', 'benchmark_worker': 'E0E9BB0FA16CC73B469AE95AA53E1585DA8C1176C9C6FE5E33216291A7AC7C67'}
++    native_pins={'residency_diagnostics': '5804B6ABC6825E999D8FEB9FF9A8ADBCCAC03316992B914D8DA2C054391916D6', 'storage_acceptance': '41846A72E8D0714ACB4E96C7F091808638E6C8E8E7E89D07021DE4938A87A5C9', 'native_chat': '600F35CA594EDF7698C9C95764B5DBED37E57004071FC588968CF6ED46A13656', 'residency_control': '9C55B238759F13BDB99692282309A77D7371E3E46261AAD65C0B316DBE3EC688', 'native_endpoint': '004E7712DBF1F1601DB4B29A1272BB174E47A309F64B39F22AEBD6AE4B3EEB6F', 'native_job': '0D8C9BE8849CFDDDEE492F5E634FD48A6EE2D64DD83491E7F3E28E8B859C1A64', 'runner_profile': '2A308B225C5CA31F453DD0D61B6E98778AF80E11C2D2BE515F378863B2E18B03', 'native_runner': '3E7F21850B32E685EEC01729AFD9338EBF05EF673319DD59A45E50BC76C5F0DC', 'residency_inputs': '3D09D7CAC66BA9F6A851B0B384043F7C68D50E13BDC8032D4925ECDF2469D6C3', 'residency_journal': '5A18B1DF10EA1567520F358941182E4068356AFC3EE3FFB0FEAB24C8A9739EEA', 'residency_transition': '6FAD11F758C4EAA12B4850DEFF9463DA6E112612EE1FF0AA8C0BEEAC9CB58431', 'residency_client': 'F4A64ADC51D1D73E2902D98E011947FBA637B820E941B69525D5BE9EFB4310F7', 'residency_requests': '9835631005A5C08E6015876F9DB13CE3F78B88B55C6ADB40AC63DBE3E04F82A1', 'gateway': '51C0F21203EA4F38AB4021BDCB6F0B49209AD8DC9175CADF08D1D59D3F7C83AD', 'pocketrisu': '18EFA722A890955DD628599D151384342356ACD87F985AAEDCF4EE2CA2551536', 'residency_runtime': '8FE36B3F2F29889BCDB2C85760A573CD7934613820849F4AC66E499B3C13D3D3', 'production_native_factory': '906AABAD1D852FD96199506E3F84AEABB3AC35A6C6E35B753935BF0DC1E2FAF1', 'relay_projection_image': '4C3232EA55F46DE14DC33C7B946EC8B2E9800F7119FDDC56F765C10514BDAE75', 'native_27b_benchmark': '1829BC3A0C74A90B66F45A40AB081377452C5627416EC16180592A15C5CFFEA1', 'benchmark_requests': '1E1C85E75C942A307960A53221CE8EC8D77FADB2318196F9C6255C04A66ED37B', 'benchmark_worker': 'E0E9BB0FA16CC73B469AE95AA53E1585DA8C1176C9C6FE5E33216291A7AC7C67'}
      for name,digest in native_pins.items():
          path=root/'state'/'native-residency'/'code-rp-gemma4-12b-q5-v1'/(name+'.py'); raw=path.read_bytes()
 @@ -68,6 +68,6 @@
@@ -538,7 +739,7 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
          exec(compile(raw,str(path),'exec'),module.__dict__)
 -    load_overlay('production_host','B9475EC184D288573ADCF0FE5E8A4C866AEF21492D312954BE7367C79B730036','production_host_acceptance.py','E4A50EA935F92A3B9BC6B60639435B372E052830172EB266D4FC01AB14160C39')
 -    sys.modules['production_host'].STAGED_HASHES={'monitoring_ollama.py': 'A104A016F78CB84964F632CF9E3731387DD728A6D4B46D74A28BDA6F0ADECE34', 'boot_gate_resilient.py': 'F24F41762B9225BB1E968C739785289A03C1BDE0EDBFAEA622834F337FA5A908', 'runtime_recovery_r9.py': '3BDD7C701936225DCF0CDE45A74CED931C7A90F65CB91B2D45211E9E4C88E52C', 'production_host_acceptance.py': 'E4A50EA935F92A3B9BC6B60639435B372E052830172EB266D4FC01AB14160C39', 'residency_loader_r114.py': '2060A671BAB5C44481942AE2DB5E1C62F8FF0E3F6473D7F5E7D55BE63B472868', 'ai_availability_r11.py': '9E5332CEBABFCB71944F2E7BFCFF0B716C59706476439245BE463AEA0DAD5AB1', 'stall_recovery_r11.py': '1F974591C18E600F56C058D90B60E03710BDF61DD6382A7A0DDCDE47B4B1381F'}
-+    load_overlay('production_host','B9475EC184D288573ADCF0FE5E8A4C866AEF21492D312954BE7367C79B730036','production_host_acceptance.py','19CA54CB2D991ABCD567A1EEA970125DAF30DA74F115F97F6ECA481CF94D3AE2')
-+    sys.modules['production_host'].STAGED_HASHES={'monitoring_ollama.py': 'A104A016F78CB84964F632CF9E3731387DD728A6D4B46D74A28BDA6F0ADECE34', 'boot_gate_resilient.py': 'F24F41762B9225BB1E968C739785289A03C1BDE0EDBFAEA622834F337FA5A908', 'runtime_recovery_r9.py': '3BDD7C701936225DCF0CDE45A74CED931C7A90F65CB91B2D45211E9E4C88E52C', 'production_host_acceptance.py': '19CA54CB2D991ABCD567A1EEA970125DAF30DA74F115F97F6ECA481CF94D3AE2', 'residency_loader_r114.py': '2060A671BAB5C44481942AE2DB5E1C62F8FF0E3F6473D7F5E7D55BE63B472868', 'ai_availability_r11.py': '9E5332CEBABFCB71944F2E7BFCFF0B716C59706476439245BE463AEA0DAD5AB1', 'stall_recovery_r11.py': '1F974591C18E600F56C058D90B60E03710BDF61DD6382A7A0DDCDE47B4B1381F'}
++    load_overlay('production_host','B9475EC184D288573ADCF0FE5E8A4C866AEF21492D312954BE7367C79B730036','production_host_acceptance.py','4797031476CA39F5F4BCC691BB75616EEE2F02B5687FEE94C748BBCFC3E3A377')
++    sys.modules['production_host'].STAGED_HASHES={'monitoring_ollama.py': 'A104A016F78CB84964F632CF9E3731387DD728A6D4B46D74A28BDA6F0ADECE34', 'boot_gate_resilient.py': 'F24F41762B9225BB1E968C739785289A03C1BDE0EDBFAEA622834F337FA5A908', 'runtime_recovery_r9.py': '3BDD7C701936225DCF0CDE45A74CED931C7A90F65CB91B2D45211E9E4C88E52C', 'production_host_acceptance.py': '4797031476CA39F5F4BCC691BB75616EEE2F02B5687FEE94C748BBCFC3E3A377', 'residency_loader_r114.py': '2060A671BAB5C44481942AE2DB5E1C62F8FF0E3F6473D7F5E7D55BE63B472868', 'ai_availability_r11.py': '9E5332CEBABFCB71944F2E7BFCFF0B716C59706476439245BE463AEA0DAD5AB1', 'stall_recovery_r11.py': '1F974591C18E600F56C058D90B60E03710BDF61DD6382A7A0DDCDE47B4B1381F'}
      sys.modules['production_host'].STAGED_HASHES.update({f'native-residency/code-rp-gemma4-12b-q5-v1/{name}.py': digest for name,digest in native_pins.items()})
      from boot_gate import BootGate

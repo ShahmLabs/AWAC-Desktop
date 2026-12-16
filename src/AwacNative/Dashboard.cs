@@ -1501,6 +1501,9 @@ public sealed class Dashboard : Window
 		{
 			"rp" => "RTX 3090 · 12B + 4B",
 			"rp-intel" => "RTX 3090 · 12B / Intel · 4B",
+			"compact" => "RTX 3090 · 4B (4K)",
+			"large" when value.TryGetProperty("compact_4b", out var compact) && compact.ValueKind == JsonValueKind.True
+				=> "RTX 3090 · 27B + 4B (4K)",
 			"large" => "RTX 3090 · 27B / Intel · 4B", 
 			"normal" => "RTX 3090 · 4B", 
 			"intel" => "Intel · 4B", 
