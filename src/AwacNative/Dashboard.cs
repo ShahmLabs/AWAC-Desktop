@@ -1738,27 +1738,52 @@ public sealed class Dashboard : Window
 		}
 	}
 
+	private static class GpuSensor
+	{
+		[StructLayout(LayoutKind.Sequential)]
+		private struct Memory { public ulong Total, Free, Used; }
+
+		[StructLayout(LayoutKind.Sequential)]
+		private struct Usage { public uint Gpu, Memory; }
+
+		[DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+		private static extern int nvmlInit_v2();
+		[DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+		private static extern int nvmlShutdown();
+		[DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+		private static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
+		[DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+		private static extern int nvmlDeviceGetUtilizationRates(IntPtr device, out Usage rates);
+		[DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+		private static extern int nvmlDeviceGetMemoryInfo(IntPtr device, out Memory memory);
+		[DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+		private static extern int nvmlDeviceGetPowerUsage(IntPtr device, out uint milliwatts);
+		[DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+		private static extern int nvmlDeviceGetTemperature(IntPtr device, uint sensor, out uint degrees);
+
+		internal static double[] Read()
+		{
+			if (nvmlInit_v2() != 0) throw new InvalidOperationException();
+			try
+			{
+				if (nvmlDeviceGetHandleByIndex_v2(0, out var device) != 0 ||
+					nvmlDeviceGetUtilizationRates(device, out var rates) != 0 ||
+					nvmlDeviceGetMemoryInfo(device, out var memory) != 0 ||
+					nvmlDeviceGetPowerUsage(device, out var power) != 0 ||
+					nvmlDeviceGetTemperature(device, 0, out var temperature) != 0)
+					throw new InvalidOperationException();
+				return new double[] { rates.Gpu, memory.Used / 1073741824.0, power / 1000.0, temperature };
+			}
+			finally { nvmlShutdown(); }
+		}
+	}
+
 	private async Task Gpu()
 	{
+		if (exiting || Dispatcher.HasShutdownStarted || System.Windows.Application.Current == null) return;
 		try
 		{
-			string text = System.IO.Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
-			if (!File.Exists(text))
-			{
-				text = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe");
-			}
-			(int, string) obj = await Run(text, new string[3] { "--id=0", "--query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu", "--format=csv,noheader,nounits" }, 4);
-			if (obj.Item1 != 0)
-			{
-				throw new Exception();
-			}
-			double[] array = (from x in obj.Item2.Trim().Split(',')
-				select double.Parse(x.Trim(), CultureInfo.InvariantCulture)).ToArray();
-			if (array.Length != 4)
-			{
-				throw new Exception();
-			}
-			array[1] /= 1024.0;
+			double[] array = await Task.Run(GpuSensor.Read);
 			for (int num = 0; num < 4; num++)
 			{
 				(TextBlock, Canvas, Queue<double>, double, System.Windows.Media.Brush) tuple = graphs[num];
