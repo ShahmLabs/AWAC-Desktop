@@ -3,13 +3,16 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 
 --- a/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_requests.py
 +++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_requests.py
-@@ -1,4 +1,5 @@
+@@ -1,6 +1,8 @@
  """One request queue for on-demand and operator-controlled residency."""
  from native_chat import RP_CONTEXT
-+from residency_diagnostics import Incident, current, tracking
++from residency_diagnostics import Incident, LoadCancelled, current, tracking
  import logging
  import threading
-@@ -10,7 +11,8 @@
++import uuid
+ import time
+ import traceback
+@@ -10,7 +12,8 @@
  LOAD_CONTEXTS = {'residency-load-64k': 65536, 'residency-load-128k': 131072}
  RP_ACTIONS = {'residency-load-rp': 0, **{f'residency-load-rp-mtp{n}': n for n in range(1, 5)}}
 -RESIDENCY_ACTIONS = frozenset(RP_ACTIONS) | frozenset(LOAD_CONTEXTS) | {'residency-load', 'residency-unload'}
@@ -20,13 +23,14 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +PRESSURE_VRAM_MIB = 512
  CRITICAL_RAM_MIB = 512
  CRITICAL_VRAM_MIB = 256
-@@ -42,4 +44,5 @@
+@@ -42,4 +45,6 @@
          self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='awac-residency')
          self.future = None
 +        self.incident = None
++        self.load_id = None
          self.desired = False
          self.state = 'unloaded'
-@@ -125,5 +128,19 @@
+@@ -125,5 +130,21 @@
          self.stage = ''
          self.started = time.monotonic()
 -        self.future = self.executor.submit(self._apply, load, self.handoff, profile=profile,
@@ -39,6 +43,8 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +            self.incident.log('retry_started', target=self.target)
 +        else:
 +            self.incident = current.get() or Incident('gateway')
++        self.load_id = uuid.uuid4().hex if load else None
++        self.incident.cancelled = False
 +        self.incident.failure = None
 +        self.incident.model = model
 +        self.incident.context = self.context
@@ -47,7 +53,7 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +        self.future = self.executor.submit(self._tracked, load, self.handoff, profile=profile,
                                             pressure_retry_vram=pressure_retry_vram)
          return self.future
-@@ -194,5 +211,8 @@
+@@ -194,10 +215,36 @@
              self.stage = ''
              self.started = time.monotonic()
 -            self.future = self.executor.submit(self._apply, self.desired, recover, recovery=True)
@@ -57,8 +63,26 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +            self.future = self.executor.submit(self._tracked, self.desired, recover, recovery=True)
              return self.future
  
-@@ -200,4 +220,9 @@
++    def _can_cancel(self):
++        return (self.load_id and self.state == 'loading' and not self.closed
++                and not self.incident.cancelled and self.stage.startswith(('load:', 'verify:'))
++                and self.stage != 'load:rtx-4b')
++
++    def cancel(self, load_id, operator):
++        with self.lock:
++            if not self._can_cancel() or load_id != self.load_id:
++                raise RuntimeError('Load is no longer cancellable')
++            self.incident.cancelled = True
++            self.incident.log('cancel_requested', operator=operator)
++            return {'accepted': True}
++
+     def _progress(self, stage):
          with self.lock:
++            if stage.startswith(('restore:', 'rollback:')) or stage == 'load:rtx-4b':
++                self.load_id = None
++                self.incident.cancelled = False
++            elif self.load_id:
++                self.incident.check_cancel()
              self.stage = stage
 +            self.incident.stage = stage
 +
@@ -67,33 +91,52 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +            return self._apply(*args, **kwargs)
  
      def _apply(self, load, transition, *, recovery=False, profile=None, pressure_retry_vram=None):
-@@ -210,4 +235,11 @@
+@@ -210,4 +257,17 @@
              with self.lock:
                  stage = self.stage
-+                if not self.incident.failure or (getattr(error, 'incident', None) is None
++                if rolled_back and isinstance(error.__cause__, LoadCancelled):
++                    if not self.incident.failure:
++                        self.incident.fail(error.__cause__)
++                    self.incident.cancelled = False
++                    self.incident.log('load_cancelled', profile='normal')
++                elif not self.incident.failure or (getattr(error, 'incident', None) is None
 +                        and getattr(error.__cause__, 'incident', None) is None):
 +                    self.incident.fail(error)
-+                self.incident.log('retry_failed' if recovery else 'transition_failed', error,
-+                                  failed_stage=self.incident.failure['stage'], rolled_back=rolled_back)
++                if not (rolled_back and isinstance(error.__cause__, LoadCancelled)):
++                    self.incident.log('retry_failed' if recovery else 'transition_failed', error,
++                                      failed_stage=self.incident.failure['stage'], rolled_back=rolled_back)
 +                error.incident = self.incident
 +                error.failure = self.incident.failure
                  self.state = 'unloaded' if rolled_back else 'failed'
                  if rolled_back:
-@@ -229,5 +261,5 @@
+@@ -217,5 +277,5 @@
+                     self.blocker = str(error)[:220]
+                     self.stage = ''
+-                    if pressure_retry_vram is not None and not self.closed:
++                    if pressure_retry_vram is not None and not self.closed and not isinstance(error.__cause__, LoadCancelled):
+                         self.pressure_held = True
+                         self.pressure_context = self.context
+@@ -225,9 +285,11 @@
+                 elif recovery:
+                     self.retry_at = time.monotonic() + 15
++            if rolled_back and isinstance(error.__cause__, LoadCancelled):
++                raise
+             if rolled_back:
+                 stage = 'RP load (RTX 4B restored)' if isinstance(error, RpRolledBack) else '27B load (RTX 4B restored)'
                  error = error.__cause__ or error
              frame = traceback.extract_tb(error.__traceback__)[-1]
 -            reason = f': {error}' if type(error) is RuntimeError else ''
 +            reason = ': ' + self.incident.failure['message']
              log.error('AWAC residency failed at %s in %s:%s: %s%s',
                        stage or 'transition', frame.name, frame.lineno, type(error).__name__, reason)
-@@ -239,4 +271,6 @@
+@@ -239,4 +301,6 @@
                  self.state = 'loaded' if load else 'unloaded'
                  self.stage = ''
 +                self.incident.log('residency_restored' if load else 'unloaded', profile=result['profile'])
 +                self.incident.failure = None
          return result
  
-@@ -244,5 +278,14 @@
+@@ -244,5 +308,14 @@
          if action not in RESIDENCY_ACTIONS:
              raise ValueError('Unsupported residency command')
 -        if action in RP_ACTIONS:
@@ -109,7 +152,16 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +        elif action in RP_ACTIONS:
              self.request_rp(RP_ACTIONS[action])
          else:
-@@ -266,4 +309,7 @@
+@@ -256,4 +329,8 @@
+                       'can_change': not busy and not self.closed and self.allowed() is True}
+             result.update(target=self.target, draft=self.draft)
++            if self._can_cancel():
++                result['cancel_id'] = self.load_id
++            elif busy and self.incident and self.incident.cancelled:
++                result['blocker'] = 'Cancelling load…'
+             if self.blocker:
+                 result['blocker'] = self.blocker
+@@ -266,4 +343,7 @@
                  result['blocker'] = 'Paused for memory pressure'
                  result['can_change'] = False
 +            if self.incident and self.incident.failure:
@@ -122,7 +174,7 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 @@ -1,4 +1,5 @@
  """Native listeners and runner lifecycle owned by one AWAC controller."""
  from contextlib import ExitStack
-+from residency_diagnostics import Incident, tracking
++from residency_diagnostics import Incident, LoadCancelled, tracking
  import re
  import secrets
 @@ -170,4 +171,5 @@
@@ -149,23 +201,32 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +            self.lifecycle.failure = None
          self._configure_large_context()
          self.requests = ResidencyRequests(self._handoff, self._allowed, configure_context=self._configure_large_context)
-@@ -284,4 +293,8 @@
-                 return self._rp_switch(profile, progress)
+@@ -290,4 +299,7 @@
  
-+            if profile == 'large' and self.journal.active()['profile'] == 'large':
-+                return recover_backends(self.journal, self.renewal, self.endpoints, self.runners,
-+                                        self.settings, True, self.verify_release, self.free_vram, progress)
-+
-             def handoff(target):
-                 return handoff_profile(self.journal, self.renewal, self.endpoints, self.runners,
-@@ -296,5 +309,5 @@
+             try:
++                if profile == 'large' and self.journal.active()['profile'] == 'large':
++                    return recover_backends(self.journal, self.renewal, self.endpoints, self.runners,
++                                            self.settings, True, self.verify_release, self.free_vram, progress)
+                 result = handoff(profile)
+             except Exception as error:
+@@ -296,7 +308,14 @@
                      try:
                          current = self.journal.active()
 -                        if (not self.renewal.fault and current is not None and current['profile'] == 'intel'
-+                        if (not self.renewal.fault and current is not None and current['profile'] == 'compact'
++                        if isinstance(error, LoadCancelled) and current and current['profile'] == 'normal':
++                            self._configure_large_context()
++                            restored = True
++                        elif (not self.renewal.fault and current is not None
++                                and (current['profile'] == 'compact' or
++                                     (isinstance(error, LoadCancelled) and current['profile'] == 'large'))
                                  and 'rtx-27b' not in self.endpoints.endpoints
-                                 and self.verify_release('rtx-27b', current) is True):
-@@ -319,7 +332,7 @@
+-                                and self.verify_release('rtx-27b', current) is True):
++                                and self.verify_release('rtx-27b', dict(current, placements={
++                                    k:v for k,v in current['placements'].items() if k != 'rtx-27b'})) is True):
++                            progress('restore:normal')
+                             handoff('normal')
+                             self._configure_large_context()
+@@ -319,7 +338,7 @@
                  # Re-verify both placements without touching the frontend.
                  return self._rp_switch(current['profile'] if desired else 'normal', progress)
 -            if current['profile'] in ('large', 'intel') and not desired:
@@ -176,14 +237,14 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +                if 'rtx-4b-small' in failed:
                      progress('restore:rtx-4b')
                      result = switch_profile(self.journal, self.renewal, self.endpoints, self.runners,
-@@ -340,5 +353,5 @@
+@@ -340,5 +359,5 @@
              def needs_recovery(desired):
                  current = self.journal.active()
 -                return current is not None and (current['profile'] in ('large', 'intel', 'rp', 'rp-intel') and not desired
 +                return current is not None and (current['profile'] in ('large', 'compact', 'rp', 'rp-intel') and not desired
                                                  or crashed_backends(current, self.endpoints, self.runners, desired))
  
-@@ -374,9 +387,12 @@
+@@ -374,9 +393,12 @@
                                                   resident_vram=resident_vram, reserve=self.journal.vram_reserve_mib)
  
 -    def command(self, action):
@@ -198,28 +259,28 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +            return requests.command(action)
  
      def status(self):
-@@ -385,5 +401,5 @@
+@@ -385,5 +407,5 @@
          result = (requests.status() if requests is not None else
                    {'state': 'unloaded', 'desired': False, 'can_change': False})
 -        result.update(context_selection=True, rp_revision='RP1',
 +        result.update(context_selection=True, quick_context=True, compact_4b=True, rp_revision='RP1',
                        rp_policy_revision=RP_POLICY_REVISION,
                        rp_ram_percent=RP_RAM_PERCENT,
-@@ -399,4 +415,6 @@
+@@ -399,4 +421,6 @@
                        rp_max_output_tokens=RP_MAX_OUTPUT_TOKENS,
                        pocketrisu_online=self.frontend.online)
 +        if requests is None and self.lifecycle.failure:
 +            result['blocker'] = f"{self.lifecycle.failure['message']} [{self.lifecycle.id}]"
          if requests is not None:
              # Keep the original RP-scoped field for older clients. Updated
-@@ -406,5 +424,5 @@
+@@ -406,5 +430,5 @@
          return result
  
 -    def pause(self, timeout):
 +    def pause(self, timeout, reason='controller pause'):
          """Disable watcher and requests before draining and releasing owned jobs."""
          requests, self.requests = self.requests, None
-@@ -414,5 +432,8 @@
+@@ -414,5 +438,8 @@
          close_and_drain(self.renewal, timeout)
          try:
 -            stop_owned(self.runners.values())
@@ -251,6 +312,14 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +        for backend in ('rtx-4b', 'rtx-4b-small', 'intel-4b', 'rtx-27b'):
              if backend not in failed:
                  continue
+@@ -68,6 +72,6 @@
+         placements = {name: runners[name].placement() for name in current['placements']}
+         reserve = min(free_vram() for _ in range(3))
++        progress('route:' + current['profile'])
+         epoch = journal.begin_replacement(current, failed, placements, reserve)
+-        progress(f"route:{current['profile']}")
+         renewal.client.commit_residency(epoch, current['profile'], handoff=True)
+         committed = journal.commit(epoch, placements, reserve)
 @@ -211,9 +215,9 @@
      if current['profile'] != profile:
          if current['profile'] == 'normal':
@@ -313,7 +382,13 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +            self.worker['model'] = model
              self.job = Job()
              log = self.key_file.with_suffix('.log')
-@@ -177,5 +183,7 @@
+@@ -164,4 +170,5 @@
+                 deadline = time.monotonic() + timeout
+                 while process.poll() is None and time.monotonic() < deadline:
++                    incident.check_cancel()
+                     if check is not None:
+                         check()
+@@ -177,5 +184,7 @@
                                       log.read_text(encoding='utf-8', errors='replace'), re.I):
                              raise MemoryError('CUDA reported insufficient VRAM during roleplay startup')
 -                    raise RuntimeError('Native runner exited or startup timed out')
@@ -322,7 +397,7 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +                    raise StartupTimeout('Worker health deadline expired')
                  self._verify_listener(port, process.pid)
                  probe = {'prompt': 'health', 'n_predict': 0}
-@@ -190,7 +198,10 @@
+@@ -190,7 +199,10 @@
              self._live = (process, endpoint, identity, log, kv, args[args.index('--model')+1],
                            load_mode, microbatch, strict_weights, warmup, mtp, int(args[args.index('--cache-ram')+1]))
 +            incident.log('worker_ready', pid=process.pid, **self.worker)
@@ -335,7 +410,7 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +            self.stop(incident)
              raise
  
-@@ -232,5 +243,6 @@
+@@ -232,5 +244,6 @@
          _verify_placement(identity['device'], text, rows, nvidia_pid, luid,
                            no_host=load_mode == 'dio', strict_weights=strict_weights,
 -                          production_mtp=mtp and strict_weights, text_only=identity['model'] == MODEL_RP)
@@ -343,7 +418,7 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +                          cpu_projector=self.worker['backend'] == 'rtx-4b-small')
          if not re.search(rf'\bn_ctx_slot\s*=\s*{endpoint.context}\b', text):
              raise RuntimeError('Native runner context differs from the approved profile')
-@@ -261,7 +273,18 @@
+@@ -261,7 +274,18 @@
          return dict(identity, ready=True) == committed_identity and process.poll() is not None
  
 -    def stop(self):
@@ -363,21 +438,21 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +                             stderr=stderr_tail(self.key_file.with_suffix('.log')), **self.worker)
              self.job = None
              self._live = None
-@@ -273,5 +296,5 @@
+@@ -273,5 +297,5 @@
  
  def _verify_placement(device, text, rows, nvidia_pid=None, luid=None, *,
 -                      no_host=False, strict_weights=False, production_mtp=False, text_only=False):
 +                      no_host=False, strict_weights=False, production_mtp=False, text_only=False, cpu_projector=False):
      layers = re.findall(r'offloaded\s+(\d+)/(\d+)\s+layers to GPU', text)
      if not layers or any(loaded == '0' or loaded != total for loaded,total in layers):
-@@ -280,5 +303,5 @@
+@@ -280,5 +304,5 @@
          if not re.search(rf'\b{re.escape(device)}\s+{resource} buffer size\b', text):
              raise RuntimeError('Native GPU model or KV placement is unverified')
 -    projector_device = 'CPU' if production_mtp else device
 +    projector_device = 'CPU' if production_mtp or cpu_projector else device
      if text_only:
          if (device != 'CUDA0' or not strict_weights or not no_host
-@@ -364,5 +387,5 @@
+@@ -364,5 +388,5 @@
      if len(projector) != (0 if text_only else 1):
          raise RuntimeError('Native projector allocation size is unverified')
 -    if not text_only and not production_mtp:
@@ -386,7 +461,15 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
      mib = 1024**2
 --- a/state/production_host_acceptance.py
 +++ b/state/production_host_acceptance.py
-@@ -600,5 +600,6 @@
+@@ -390,4 +390,7 @@
+     def dispatch(self,sid,request):
+         if sid not in self.operators:raise PermissionError('Operator denied')
++        if request=={'action':'residency-progress'}:
++            native=getattr(self,'native',None)
++            return native.status() if native is not None else {}
+         if request!={'action':'telemetry'}:raise ValueError('Read-only telemetry only')
+         result=dict.fromkeys(('Ollama','WhisperSubs','HEVC encoding','PhotoPrism','Nextcloud','Training lease','Transition','Ollama update','Monitoring','Last event','Controller health','Backend version','Staged backend','AI availability'),'Unavailable')
+@@ -600,5 +603,6 @@
                              drain_timeout = max(timeout, 45)
                              original_drain(drain_timeout)
 -                            native.pause(drain_timeout)
@@ -394,14 +477,25 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +                                         else 'controller drain')
  
                      def close():
-@@ -871,5 +872,5 @@
+@@ -847,4 +851,10 @@
+ 
+         def command(sid,r):
++            # The loader holds the host lock. Only signal the matching request here.
++            if native is not None and isinstance(r,dict) and r.get('action')=='residency-cancel':
++                if sid not in config['operators']:raise PermissionError('Operator denied')
++                requests=native.requests
++                if requests is None or set(r)!={'action','id'}:raise RuntimeError('No matching load')
++                return requests.cancel(r['id'], sid)
+             if native is not None and r=={'action':'status'}:
+                 if sid not in config['operators']:raise PermissionError('Operator denied')
+@@ -871,5 +881,5 @@
                      return acceptance_ingress(sid,r['open'])
                  if (storage_owned and action=='native-storage-acceptance-runner-exit'
 -                        and set(r)=={'action','backend'} and r['backend'] in ('rtx-4b','intel-4b','rtx-27b')):
 +                        and set(r)=={'action','backend'} and r['backend'] in ('rtx-4b','intel-4b','rtx-4b-small','rtx-27b')):
                      return acceptance_runner_exit(sid,r['backend'])
                  if storage_owned and r=={'action':'maintenance'} and acceptance.interrupted():
-@@ -887,5 +888,5 @@
+@@ -887,5 +897,5 @@
                              or reservation.active() or gate.pending_update()):
                          raise RuntimeError('AWAC does not permit native residency changes')
 -                    return native.command(action)
@@ -612,7 +706,7 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
              verify_rp = make_rp_verifier(api, inputs.enter_context(ExitStack()))
 --- /dev/null
 +++ b/state/native-residency/code-rp-gemma4-12b-q5-v1/residency_diagnostics.py
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,123 @@
 +"""Safe, correlated records for native worker and readiness events."""
 +from contextlib import contextmanager
 +from contextvars import ContextVar
@@ -627,6 +721,10 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +current = ContextVar('residency_incident', default=None)
 +
 +
++class LoadCancelled(RuntimeError):
++    pass
++
++
 +class WorkerExited(RuntimeError):
 +    pass
 +
@@ -636,6 +734,8 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +
 +
 +def classify(error):
++    if isinstance(error, LoadCancelled):
++        return 'intentional_unload', 'Model load cancelled by operator.'
 +    if isinstance(error, WorkerExited):
 +        return 'unexpected_exit', 'Worker exited unexpectedly. Cause not reported.'
 +    if isinstance(error, StartupTimeout):
@@ -698,6 +798,11 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
 +        self.context = context
 +        self.stage = 'admission'
 +        self.failure = None
++        self.cancelled = False
++
++    def check_cancel(self):
++        if self.cancelled:
++            raise LoadCancelled('Model load cancelled by operator')
 +
 +    def log(self, event, error=None, **fields):
 +        record = dict(time=datetime.now(timezone.utc).isoformat(), correlation_id=self.id,
@@ -731,7 +836,7 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
          if hashlib.sha256((root/(name+'.py')).read_bytes()).hexdigest().upper()!=digest:
              raise RuntimeError('Native runtime dependency fingerprint changed: '+name)
 -    native_pins={'storage_acceptance': '41846A72E8D0714ACB4E96C7F091808638E6C8E8E7E89D07021DE4938A87A5C9', 'native_chat': '600F35CA594EDF7698C9C95764B5DBED37E57004071FC588968CF6ED46A13656', 'residency_control': 'CC6491F4D4BB11065FCBC5F09758083ED4C6991ED933848F86B81C5446707E68', 'native_endpoint': 'A1DC634594CE510BFD8EE2F0705688D052C8E3D36601EF3F329ADC35AE280CAA', 'native_job': '0D8C9BE8849CFDDDEE492F5E634FD48A6EE2D64DD83491E7F3E28E8B859C1A64', 'runner_profile': '7FB13BE47C9CDB17D8A989300D94578C393FA868F98C8451F2C3434C184537F0', 'native_runner': 'BF24E27D6BB2EC24EF95BDBD39B4A171AD0044C09107A7E55856364092AE8BCC', 'residency_inputs': '3D09D7CAC66BA9F6A851B0B384043F7C68D50E13BDC8032D4925ECDF2469D6C3', 'residency_journal': 'DB0A9EED6F9A3C0C2F4F4F319C0948BD56AB8F53482F693574D355D736F6780D', 'residency_transition': 'B8F59E79A06D7656A733A9DC07060C4FCF58DAF326960132EECF1291E5C5611D', 'residency_client': 'F4A64ADC51D1D73E2902D98E011947FBA637B820E941B69525D5BE9EFB4310F7', 'residency_requests': '3101D8BB918A49A8AC289334FBB77134F10294BF2227266CF4D37AAA2DDE56C5', 'gateway': '3166E181DAEA9364E755885F9497886DF54BBFE8AB939AA2F044CD55B761FEEF', 'pocketrisu': '18EFA722A890955DD628599D151384342356ACD87F985AAEDCF4EE2CA2551536', 'residency_runtime': '2D871F2DBDE8DC3A53D27B0872877EFAF064D44E2B8294EB47AE41BF1C748612', 'production_native_factory': '131D7371E7DCADCAC5AC04E6D907079F5AED02C632B2A06113DB7221BE77F3C4', 'relay_projection_image': '4C3232EA55F46DE14DC33C7B946EC8B2E9800F7119FDDC56F765C10514BDAE75', 'native_27b_benchmark': '1829BC3A0C74A90B66F45A40AB081377452C5627416EC16180592A15C5CFFEA1', 'benchmark_requests': '1E1C85E75C942A307960A53221CE8EC8D77FADB2318196F9C6255C04A66ED37B', 'benchmark_worker': 'E0E9BB0FA16CC73B469AE95AA53E1585DA8C1176C9C6FE5E33216291A7AC7C67'}
-+    native_pins={'residency_diagnostics': '5804B6ABC6825E999D8FEB9FF9A8ADBCCAC03316992B914D8DA2C054391916D6', 'storage_acceptance': '41846A72E8D0714ACB4E96C7F091808638E6C8E8E7E89D07021DE4938A87A5C9', 'native_chat': '600F35CA594EDF7698C9C95764B5DBED37E57004071FC588968CF6ED46A13656', 'residency_control': '9C55B238759F13BDB99692282309A77D7371E3E46261AAD65C0B316DBE3EC688', 'native_endpoint': '004E7712DBF1F1601DB4B29A1272BB174E47A309F64B39F22AEBD6AE4B3EEB6F', 'native_job': '0D8C9BE8849CFDDDEE492F5E634FD48A6EE2D64DD83491E7F3E28E8B859C1A64', 'runner_profile': '2A308B225C5CA31F453DD0D61B6E98778AF80E11C2D2BE515F378863B2E18B03', 'native_runner': '3E7F21850B32E685EEC01729AFD9338EBF05EF673319DD59A45E50BC76C5F0DC', 'residency_inputs': '3D09D7CAC66BA9F6A851B0B384043F7C68D50E13BDC8032D4925ECDF2469D6C3', 'residency_journal': '5A18B1DF10EA1567520F358941182E4068356AFC3EE3FFB0FEAB24C8A9739EEA', 'residency_transition': '6FAD11F758C4EAA12B4850DEFF9463DA6E112612EE1FF0AA8C0BEEAC9CB58431', 'residency_client': 'F4A64ADC51D1D73E2902D98E011947FBA637B820E941B69525D5BE9EFB4310F7', 'residency_requests': 'BEFECAAFF57DC4C36EB7F59C144FFE9BEEB44167137AC8EFCB88CD14A7B9A380', 'gateway': '51C0F21203EA4F38AB4021BDCB6F0B49209AD8DC9175CADF08D1D59D3F7C83AD', 'pocketrisu': '18EFA722A890955DD628599D151384342356ACD87F985AAEDCF4EE2CA2551536', 'residency_runtime': '8FE36B3F2F29889BCDB2C85760A573CD7934613820849F4AC66E499B3C13D3D3', 'production_native_factory': 'EC2A328AD4EEFC41B8E3F420A431B2C93B8CCCEB6E75EA37F08F445B15CB37B2', 'relay_projection_image': '4C3232EA55F46DE14DC33C7B946EC8B2E9800F7119FDDC56F765C10514BDAE75', 'native_27b_benchmark': '1829BC3A0C74A90B66F45A40AB081377452C5627416EC16180592A15C5CFFEA1', 'benchmark_requests': '1E1C85E75C942A307960A53221CE8EC8D77FADB2318196F9C6255C04A66ED37B', 'benchmark_worker': 'E0E9BB0FA16CC73B469AE95AA53E1585DA8C1176C9C6FE5E33216291A7AC7C67'}
++    native_pins={'residency_diagnostics': '7CCBB576B5E4F9AEAE963B1A14B19795FBE0A4BFF6137EC557CA1ED275864404', 'storage_acceptance': '41846A72E8D0714ACB4E96C7F091808638E6C8E8E7E89D07021DE4938A87A5C9', 'native_chat': '600F35CA594EDF7698C9C95764B5DBED37E57004071FC588968CF6ED46A13656', 'residency_control': '9C55B238759F13BDB99692282309A77D7371E3E46261AAD65C0B316DBE3EC688', 'native_endpoint': '004E7712DBF1F1601DB4B29A1272BB174E47A309F64B39F22AEBD6AE4B3EEB6F', 'native_job': '0D8C9BE8849CFDDDEE492F5E634FD48A6EE2D64DD83491E7F3E28E8B859C1A64', 'runner_profile': '2A308B225C5CA31F453DD0D61B6E98778AF80E11C2D2BE515F378863B2E18B03', 'native_runner': '96D04D89E4930B3FED3E1FF4B3CA5EBFE7E0BD34DDA51C9AB4BFC8BB72F1EC75', 'residency_inputs': '3D09D7CAC66BA9F6A851B0B384043F7C68D50E13BDC8032D4925ECDF2469D6C3', 'residency_journal': '5A18B1DF10EA1567520F358941182E4068356AFC3EE3FFB0FEAB24C8A9739EEA', 'residency_transition': '2221A3D155616F1C82332EDB58306D857F33A18E67D332AF4695CAD5E2C47B96', 'residency_client': 'F4A64ADC51D1D73E2902D98E011947FBA637B820E941B69525D5BE9EFB4310F7', 'residency_requests': '79BF470885DA2BA274AA5064AC5FCF43B82DF19C73A68E51885F4B64111447B6', 'gateway': '51C0F21203EA4F38AB4021BDCB6F0B49209AD8DC9175CADF08D1D59D3F7C83AD', 'pocketrisu': '18EFA722A890955DD628599D151384342356ACD87F985AAEDCF4EE2CA2551536', 'residency_runtime': '45DF7B9B72F76E139EA63E95551B47489446B75C3C27DECE64BAFF393FD61AE1', 'production_native_factory': 'EC2A328AD4EEFC41B8E3F420A431B2C93B8CCCEB6E75EA37F08F445B15CB37B2', 'relay_projection_image': '4C3232EA55F46DE14DC33C7B946EC8B2E9800F7119FDDC56F765C10514BDAE75', 'native_27b_benchmark': '1829BC3A0C74A90B66F45A40AB081377452C5627416EC16180592A15C5CFFEA1', 'benchmark_requests': '1E1C85E75C942A307960A53221CE8EC8D77FADB2318196F9C6255C04A66ED37B', 'benchmark_worker': 'E0E9BB0FA16CC73B469AE95AA53E1585DA8C1176C9C6FE5E33216291A7AC7C67'}
      for name,digest in native_pins.items():
          path=root/'state'/'native-residency'/'code-rp-gemma4-12b-q5-v1'/(name+'.py'); raw=path.read_bytes()
 @@ -68,6 +68,6 @@
@@ -739,7 +844,7 @@ git -c core.autocrlf=false apply <path-to-controller.patch>
          exec(compile(raw,str(path),'exec'),module.__dict__)
 -    load_overlay('production_host','B9475EC184D288573ADCF0FE5E8A4C866AEF21492D312954BE7367C79B730036','production_host_acceptance.py','E4A50EA935F92A3B9BC6B60639435B372E052830172EB266D4FC01AB14160C39')
 -    sys.modules['production_host'].STAGED_HASHES={'monitoring_ollama.py': 'A104A016F78CB84964F632CF9E3731387DD728A6D4B46D74A28BDA6F0ADECE34', 'boot_gate_resilient.py': 'F24F41762B9225BB1E968C739785289A03C1BDE0EDBFAEA622834F337FA5A908', 'runtime_recovery_r9.py': '3BDD7C701936225DCF0CDE45A74CED931C7A90F65CB91B2D45211E9E4C88E52C', 'production_host_acceptance.py': 'E4A50EA935F92A3B9BC6B60639435B372E052830172EB266D4FC01AB14160C39', 'residency_loader_r114.py': '2060A671BAB5C44481942AE2DB5E1C62F8FF0E3F6473D7F5E7D55BE63B472868', 'ai_availability_r11.py': '9E5332CEBABFCB71944F2E7BFCFF0B716C59706476439245BE463AEA0DAD5AB1', 'stall_recovery_r11.py': '1F974591C18E600F56C058D90B60E03710BDF61DD6382A7A0DDCDE47B4B1381F'}
-+    load_overlay('production_host','B9475EC184D288573ADCF0FE5E8A4C866AEF21492D312954BE7367C79B730036','production_host_acceptance.py','4797031476CA39F5F4BCC691BB75616EEE2F02B5687FEE94C748BBCFC3E3A377')
-+    sys.modules['production_host'].STAGED_HASHES={'monitoring_ollama.py': 'A104A016F78CB84964F632CF9E3731387DD728A6D4B46D74A28BDA6F0ADECE34', 'boot_gate_resilient.py': 'F24F41762B9225BB1E968C739785289A03C1BDE0EDBFAEA622834F337FA5A908', 'runtime_recovery_r9.py': '3BDD7C701936225DCF0CDE45A74CED931C7A90F65CB91B2D45211E9E4C88E52C', 'production_host_acceptance.py': '4797031476CA39F5F4BCC691BB75616EEE2F02B5687FEE94C748BBCFC3E3A377', 'residency_loader_r114.py': '2060A671BAB5C44481942AE2DB5E1C62F8FF0E3F6473D7F5E7D55BE63B472868', 'ai_availability_r11.py': '9E5332CEBABFCB71944F2E7BFCFF0B716C59706476439245BE463AEA0DAD5AB1', 'stall_recovery_r11.py': '1F974591C18E600F56C058D90B60E03710BDF61DD6382A7A0DDCDE47B4B1381F'}
++    load_overlay('production_host','B9475EC184D288573ADCF0FE5E8A4C866AEF21492D312954BE7367C79B730036','production_host_acceptance.py','480A05B30577E0A997C64444E9E5376D890E11BF631586B3364A1ADBABEDF4BD')
++    sys.modules['production_host'].STAGED_HASHES={'monitoring_ollama.py': 'A104A016F78CB84964F632CF9E3731387DD728A6D4B46D74A28BDA6F0ADECE34', 'boot_gate_resilient.py': 'F24F41762B9225BB1E968C739785289A03C1BDE0EDBFAEA622834F337FA5A908', 'runtime_recovery_r9.py': '3BDD7C701936225DCF0CDE45A74CED931C7A90F65CB91B2D45211E9E4C88E52C', 'production_host_acceptance.py': '480A05B30577E0A997C64444E9E5376D890E11BF631586B3364A1ADBABEDF4BD', 'residency_loader_r114.py': '2060A671BAB5C44481942AE2DB5E1C62F8FF0E3F6473D7F5E7D55BE63B472868', 'ai_availability_r11.py': '9E5332CEBABFCB71944F2E7BFCFF0B716C59706476439245BE463AEA0DAD5AB1', 'stall_recovery_r11.py': '1F974591C18E600F56C058D90B60E03710BDF61DD6382A7A0DDCDE47B4B1381F'}
      sys.modules['production_host'].STAGED_HASHES.update({f'native-residency/code-rp-gemma4-12b-q5-v1/{name}.py': digest for name,digest in native_pins.items()})
      from boot_gate import BootGate

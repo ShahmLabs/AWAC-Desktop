@@ -185,6 +185,8 @@ public sealed class Dashboard : Window
 	private int liveContext;
 
 	private bool residencyCanChange;
+	private string cancelLoadId = "";
+	private bool cancelRoleplay;
 
 	private readonly Dictionary<string, TextBlock> workloadBadges = new Dictionary<string, TextBlock>();
 
@@ -1187,6 +1189,7 @@ public sealed class Dashboard : Window
 	{
 		ready = false;
 		current = "Reconnecting";
+		cancelLoadId = "";
 		residencyCanChange = false;
 		long age = (Environment.TickCount64 - lastVerified) / 1000;
 		connection.Text = lastVerified == 0 ? "Waiting for controller" : $"Last verified {age}s ago";
@@ -1210,7 +1213,19 @@ public sealed class Dashboard : Window
 	{
 		if (!rootElement.GetProperty("verified").GetBoolean())
 		{
-			bool modelLive = rootElement.TryGetProperty("residency", out _);
+			bool modelLive = rootElement.TryGetProperty("residency", out var model);
+			if (modelLive && S(model, "state") is "loading" or "unloading" or "recovering")
+			{
+				ready = false;
+				current = "Model " + S(model, "state");
+				needsFreshObservation = false;
+				verificationAction = "";
+				UpdateResidency(rootElement);
+				connection.Text = "Live model progress  ·  " + DateTime.Now.ToString("HH:mm:ss");
+				subtitle.Text = "Waiting for full controller status";
+				RefreshControls();
+				return;
+			}
 			if (modelLive) UpdateResidency(rootElement);
 			Delayed(modelLive);
 			return;
@@ -1438,10 +1453,11 @@ public sealed class Dashboard : Window
 		}
 		SetEnabled(control, flag2);
 		bool flag10 = liveBackend == "R11" && flag6 && flag5 && flag7 && aiPhase == "Enabled" && residencyCanChange;
-		SetEnabled(residencyButton, flag10 && (!residencyWillUnload || !roleplayUnload));
-		SetEnabled(residencyContext, residencyButton.IsEnabled && (!residencyWillUnload || liveContext != 0));
-		SetEnabled(roleplayButton, flag10 && rpControls.Visibility == Visibility.Visible && (!residencyWillUnload || roleplayUnload));
-		SetEnabled(draftSelector, roleplayButton.IsEnabled && !residencyWillUnload);
+		bool canCancel = flag4 && cancelLoadId != "";
+		SetEnabled(residencyButton, canCancel ? !cancelRoleplay : flag10 && (!residencyWillUnload || !roleplayUnload));
+		SetEnabled(residencyContext, !canCancel && residencyButton.IsEnabled && (!residencyWillUnload || liveContext != 0));
+		SetEnabled(roleplayButton, canCancel ? cancelRoleplay : flag10 && rpControls.Visibility == Visibility.Visible && (!residencyWillUnload || roleplayUnload));
+		SetEnabled(draftSelector, !canCancel && roleplayButton.IsEnabled && !residencyWillUnload);
 		if (mode == "maintenance" || mode == "training" || ModePresentation.IsModeAction(sending ? pendingAction : "") || ModePresentation.IsTransition(current) || flag)
 		{
 			residencyStatus.Text = "Model controls unavailable · " + text;
@@ -1459,6 +1475,7 @@ public sealed class Dashboard : Window
 	private void UpdateResidency(JsonElement observation)
 	{
 		residencyCanChange = false;
+		cancelLoadId = "";
 		residencyWillUnload = false;
 		liveContext = 0;
 		roleplayUnload = false;
@@ -1479,6 +1496,11 @@ public sealed class Dashboard : Window
 		bool flag = ((text3 == "rp" || text3 == "rp-intel") ? true : false);
 		bool flag2 = flag;
 		bool flag3 = S(value, "target") == "rp";
+		cancelRoleplay = flag3;
+		if (text == "loading" && value.TryGetProperty("cancel_id", out var id))
+		{
+			cancelLoadId = id.GetString() ?? "";
+		}
 		JsonElement value2;
 		bool flag4 = value.TryGetProperty("rp_selection", out value2) && value2.ValueKind == JsonValueKind.True;
 		residencyWillUnload = text2 == "unload";
@@ -1495,8 +1517,8 @@ public sealed class Dashboard : Window
 			flag = flag5;
 		}
 		wrapPanel.Visibility = ((!flag) ? Visibility.Collapsed : Visibility.Visible);
-		residencyButton.Content = ((residencyWillUnload && !roleplayUnload) ? "Unload 27B" : "Load 27B");
-		roleplayButton.Content = (roleplayUnload ? "Unload 12B" : "Load 12B");
+		residencyButton.Content = cancelLoadId != "" && !cancelRoleplay ? "Cancel load" : ((residencyWillUnload && !roleplayUnload) ? "Unload 27B" : "Load 27B");
+		roleplayButton.Content = cancelLoadId != "" && cancelRoleplay ? "Cancel load" : (roleplayUnload ? "Unload 12B" : "Load 12B");
 		string text5 = text3 switch
 		{
 			"rp" => "RTX 3090 · 12B + 4B",
@@ -1609,6 +1631,11 @@ public sealed class Dashboard : Window
 			return;
 		}
 		string action;
+		if (cancelLoadId != "")
+		{
+			await SendResidency("residency-cancel-" + cancelLoadId);
+			return;
+		}
 		if (residencyWillUnload)
 		{
 			action = "residency-unload";

@@ -82,6 +82,10 @@ def present(status,telemetry):
             number=residency.get(key)
             if type(number) in (int,float) and 0<=number<=maximum:result['residency'][key]=number
         model_status(residency,result['residency'])
+        cancel_id=residency.get('cancel_id')
+        if (residency['state']=='loading' and isinstance(cancel_id,str)
+                and re.fullmatch('[0-9a-f]{32}',cancel_id)):
+            result['residency']['cancel_id']=cancel_id
         if (residency.get('quick_context') is True and residency['state']=='loaded'
                 and residency.get('profile')==residency.get('target')=='large'
                 and result['residency'].get('context') in (65536,131072)):
@@ -154,6 +158,9 @@ class LeaseStore:
     def released(self):self.token.unlink();self.intent.unlink()
 
 def command(client,store,action):
+    if re.fullmatch('residency-cancel-[0-9a-f]{32}',action):
+        result=unwrap(client('AWAC-Production',{'action':'residency-cancel','id':action[-32:]},timeout=5))
+        return {'ok':result=={'accepted':True},'message':'Cancellation requested.'}
     residency_actions=('residency-load','residency-load-64k','residency-load-128k','residency-unload',*RP_LOADS,*CONTEXT_CHANGES)
     if action not in ('normal','maintenance','acquire','release','ai-disable','ai-enable',*residency_actions):raise ValueError('Unsupported action')
     s=observe(client)
@@ -234,7 +241,8 @@ def stream(client,store):
 
     boundary=time.monotonic()
     threading.Thread(target=requests,daemon=True).start()
-    for label,pipe,action in [('status','AWAC-Production','status'),('telemetry','AWAC-Telemetry','telemetry')]:
+    for label,pipe,action in [('status','AWAC-Production','status'),('telemetry','AWAC-Telemetry','telemetry'),
+                              ('progress','AWAC-Telemetry','residency-progress')]:
         def read(pipe=pipe,action=action):
             data=unwrap(client(pipe,{'action':action},timeout=4.0))
             if action=='telemetry' and isinstance(data,dict):
@@ -267,6 +275,9 @@ def stream(client,store):
         if len(latest.keys() & {'status','telemetry'})<2 and now-boundary<2: continue
         status=recent('status')
         telemetry=recent('telemetry')
+        progress=recent('progress')
+        if isinstance(progress,dict) and progress.get('state') in ('loading','unloading','recovering'):
+            telemetry={**(telemetry or {}),'Native residency':progress}
         result=present(status,telemetry)
         residency=result.get('residency')
         if residency and residency['state']=='failed' and residency['can_change'] and not residency.get('rp_selection'):
