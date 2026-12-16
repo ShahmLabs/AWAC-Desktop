@@ -725,9 +725,10 @@ public sealed class Dashboard : Window
 		};
 		SetIcon("starting");
 		tray.Visible = true;
+		System.Windows.Application.Current.SessionEnding += (_, _) => StopPolling();
 		base.Closing += delegate(object? _, CancelEventArgs e)
 		{
-			if (!exiting)
+			if (!exiting && !SessionEnding)
 			{
 				e.Cancel = true;
 				Hide();
@@ -1031,12 +1032,23 @@ public sealed class Dashboard : Window
 			System.Windows.MessageBox.Show(this, "A controller request is still pending. Wait for its outcome.");
 			return;
 		}
+		StopPolling();
+		System.Windows.Application.Current.Shutdown();
+	}
+
+	[DllImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+	private static extern int GetSystemMetrics(int index);
+
+	private static bool SessionEnding => GetSystemMetrics(0x2000) != 0; // SM_SHUTTINGDOWN
+
+	private void StopPolling()
+	{
+		if (exiting) return;
 		exiting = true;
 		timer.Stop();
 		try { feed?.StandardInput.Close(); } catch (IOException) { }
 		tray.Visible = false;
 		tray.Dispose();
-		System.Windows.Application.Current.Shutdown();
 	}
 
 	private void SetIcon(string key)
@@ -1073,6 +1085,7 @@ public sealed class Dashboard : Window
 		{
 			p.StartInfo.ArgumentList.Add(arg);
 		}
+		if (SessionEnding) return (-1, "Windows is closing this session.");
 		p.Start();
 		Task<string> output = p.StandardOutput.ReadToEndAsync();
 		Task<string> error = p.StandardError.ReadToEndAsync();
@@ -1127,7 +1140,7 @@ public sealed class Dashboard : Window
 
 	private async Task SampleGpu()
 	{
-		if (gpuBusy) return;
+		if (gpuBusy || exiting || SessionEnding) return;
 		gpuBusy = true;
 		try { await Gpu(); }
 		finally { gpuBusy = false; }
@@ -1144,6 +1157,11 @@ public sealed class Dashboard : Window
 	{
 		while (!exiting)
 		{
+			if (SessionEnding)
+			{
+				await Task.Delay(1000);
+				continue;
+			}
 			using var process = new Process {
 				StartInfo = new ProcessStartInfo(@"C:\Program Files\AWAC\.venv\Scripts\python.exe") {
 					UseShellExecute = false, CreateNoWindow = true,
