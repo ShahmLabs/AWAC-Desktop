@@ -32,12 +32,12 @@ try {
     if ($PSVersionTable.PSEdition -ne 'Desktop') { throw 'Expected Windows PowerShell Desktop.' }
     $env:PSModulePath = [IO.Path]::Combine($PSHOME,'Modules')
     Import-Module -Name ([IO.Path]::Combine($PSHOME,'Modules','ScheduledTasks','ScheduledTasks.psd1')) -ErrorAction Stop
-    $name = 'Custom - AWAC - Controller'
-    $task = Get-ScheduledTask -TaskName $name -TaskPath '\'
+    $name = 'StartController'
+    $task = Get-ScheduledTask -TaskName $name -TaskPath '\HomeLab\Applications\AWAC\'
     $sid = if ($task.Principal.UserId -eq 'S-1-5-18') {'S-1-5-18'} else { ([Security.Principal.NTAccount]::new($task.Principal.UserId)).Translate([Security.Principal.SecurityIdentifier]).Value }
     if ($sid -ne 'S-1-5-18' -or $task.Principal.RunLevel -ne 'Highest') { throw 'Unexpected controller principal. Expected SYSTEM / Highest. No settings changed.' }
     if (-not $task.Settings.Enabled) { throw 'Controller task is disabled. Investigate before modifying recovery policy.' }
-    $original = Export-ScheduledTask -TaskName $name -TaskPath '\'
+    $original = Export-ScheduledTask -TaskName $name -TaskPath '\HomeLab\Applications\AWAC\'
     $boot = @($task.Triggers | Where-Object {$_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger'})
     $form = New-Object System.Windows.Forms.Form
     $form.Text = 'AWAC | Administrator controller policy'
@@ -76,10 +76,10 @@ try {
     $form.Controls.Add($apply); $form.Controls.Add($cancel); $form.AcceptButton = $apply; $form.CancelButton = $cancel
     if ($form.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 0 }
     # Reject concurrent edits while the dialog was open.
-    if ((Export-ScheduledTask -TaskName $name -TaskPath '\') -cne $original) { throw 'Task changed concurrently. Reopen the dialog.' }
+    if ((Export-ScheduledTask -TaskName $name -TaskPath '\HomeLab\Applications\AWAC\') -cne $original) { throw 'Task changed concurrently. Reopen the dialog.' }
     $svc = New-Object -ComObject 'Schedule.Service'
     $svc.Connect()
-    $folder = $svc.GetFolder('\')
+    $folder = $svc.GetFolder('\HomeLab\Applications\AWAC')
     $registered = $folder.GetTask($name)
     $definition = $registered.Definition
     $beforeXml = $definition.XmlText
