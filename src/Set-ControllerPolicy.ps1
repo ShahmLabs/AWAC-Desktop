@@ -1,3 +1,25 @@
+<#
+.SYNOPSIS
+Edit AWAC controller startup and failure recovery.
+.DESCRIPTION
+Show the current policy and save a protected task backup before applying confirmed changes.
+.EXAMPLE
+Open the controller policy dialog in AWAC Desktop.
+.NOTES
+Name: Set-ControllerPolicy.ps1
+Component: AWAC
+Maintainer: HomeLab
+Execution: Application
+Trigger: AWAC desktop settings
+Dependencies: Windows PowerShell 5.1, Windows Forms and Task Scheduler
+Permissions: Administrator
+Inputs: Controller task settings and operator selections
+Outputs: Updated task settings and backup XML
+Logging: Dialog and protected AWAC State directory
+ExitCodes: 0 success or cancellation, 1 failure
+SideEffects: May change boot and restart policy
+Recovery: Use the protected task backup if automatic rollback fails
+#>
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -70,7 +92,7 @@ try {
     }
     if ($startup.Checked -and $bootCount -eq 0) { $trigger = $definition.Triggers.Create(8); $trigger.Enabled = $true }
     # Retain the original XML for administrator-only recovery, in a newly created protected directory.
-    $backupRoot = 'C:\Program Files\AWAC\state'
+    $backupRoot = 'C:\ProgramData\HomeLab\AWAC\State'
     $trusted = @('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     # Native .NET Framework ACL reader avoids Microsoft.PowerShell.Security
     # module resolution while retaining the owner and write-access checks.

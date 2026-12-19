@@ -791,7 +791,7 @@ public sealed class Dashboard : Window
 	{
 		try
 		{
-			string s = File.ReadAllText(System.IO.Path.Combine(baseDir, "Controller-Policy.ps1"));
+			string s = File.ReadAllText(System.IO.Path.Combine(baseDir, "Set-ControllerPolicy.ps1"));
 			string text = Convert.ToBase64String(Encoding.Unicode.GetBytes(s));
 			string fileName = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
 			using Process p = Process.Start(new ProcessStartInfo(fileName, "-NoProfile -NoLogo -STA -WindowStyle Hidden -EncodedCommand " + text)
@@ -1122,7 +1122,7 @@ public sealed class Dashboard : Window
 		};
 		IEnumerable<string> args = list;
 		int seconds = command == "ai-disable" || command == "ai-enable" ? 615 : (ModePresentation.IsModeAction(command) ? 375 : 105);
-		return Run("C:\\Program Files\\AWAC\\.venv\\Scripts\\python.exe", args, seconds);
+		return Run("C:\\Program Files\\HomeLab\\AWAC\\Runtime\\Scripts\\python.exe", args, seconds);
 	}
 
 	private static string S(JsonElement e, string key)
@@ -1163,7 +1163,7 @@ public sealed class Dashboard : Window
 				continue;
 			}
 			using var process = new Process {
-				StartInfo = new ProcessStartInfo(@"C:\Program Files\AWAC\.venv\Scripts\python.exe") {
+				StartInfo = new ProcessStartInfo(@"C:\Program Files\HomeLab\AWAC\Runtime\Scripts\python.exe") {
 					UseShellExecute = false, CreateNoWindow = true,
 					RedirectStandardOutput = true, RedirectStandardInput = true,
 					StandardInputEncoding = new UTF8Encoding(false),

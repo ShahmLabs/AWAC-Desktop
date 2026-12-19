@@ -50,5 +50,5 @@
     <EmbeddedResource Include="AWAC.Icons.training.ico" LogicalName="AWAC.Icons.training.ico" />
     <EmbeddedResource Include="AWAC.Icons.transition.ico" LogicalName="AWAC.Icons.transition.ico" />
   </ItemGroup>
-  <ItemGroup><None Update="Client/*.py;Controller-Policy.ps1" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><None Update="Client/*.py;Set-ControllerPolicy.ps1" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>
