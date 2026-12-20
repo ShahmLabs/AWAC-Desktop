@@ -1,6 +1,20 @@
 """Bounded Windows-only named pipe server. Two independent endpoints are required.
 OS token identity, protected DACL, first-instance and remote-client rejection.
 No network or unauthenticated fallback.
+
+Name: win_pipe.py
+Component: AWAC Desktop
+Maintainer: HomeLab
+Execution: Imported Windows IPC module
+Trigger: A client call or an explicit server start
+Dependencies: Python ctypes, Windows named pipes and token APIs
+Permissions: Local identities accepted by the endpoint security descriptor
+Inputs: Pipe name, framed JSON requests, timeout and authorized identities
+Outputs: Decoded replies or errors
+Logging: The caller handles failures.
+ExitCodes: No standalone exit code. Errors propagate to the caller.
+SideEffects: Opens local pipe handles and starts a thread when serving requests.
+Recovery: Close the affected endpoint and verify its owner before reconnecting.
 """
 import ctypes as C
 from ctypes import wintypes as W

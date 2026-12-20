@@ -1,4 +1,19 @@
-"""Local native UI bridge. Uses the unchanged SYSTEM-owner-verified production client."""
+"""Local native UI bridge. Uses the unchanged SYSTEM-owner-verified production client.
+
+Name: bridge.py
+Component: AWAC Desktop
+Maintainer: HomeLab
+Execution: Desktop child process
+Trigger: AWAC dashboard request or status stream
+Dependencies: Python, win_pipe, Windows APIs and the local AWAC controller
+Permissions: Authorized Windows desktop user
+Inputs: Command arguments, dashboard requests and controller state
+Outputs: JSON responses and status events on standard output
+Logging: Standard error and the calling dashboard
+ExitCodes: 0 on success, 1 for an unconfirmed request, 2 for an invalid command
+SideEffects: Approved commands can change controller state and local lease data.
+Recovery: Check live controller state before retrying an unconfirmed command.
+"""
 import json, os, sys, pathlib, ctypes, re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
