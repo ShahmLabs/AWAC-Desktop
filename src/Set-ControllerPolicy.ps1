@@ -8,6 +8,7 @@ Open the controller policy dialog in AWAC Desktop.
 .NOTES
 Name: Set-ControllerPolicy.ps1
 Component: AWAC
+Parameters: None
 Maintainer: HomeLab
 Execution: Application
 Trigger: AWAC desktop settings

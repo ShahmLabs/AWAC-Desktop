@@ -2,6 +2,10 @@
 
 Name: bridge.py
 Component: AWAC Desktop
+Summary: Serve AWAC dashboard status and control requests.
+Description: Combine controller and telemetry replies with the local lease state. Check action preconditions before dispatch and report unconfirmed requests without retrying.
+Parameters: Required mode observe, stream or command. Only command takes a second argument, the action validated by command(). No default.
+Example: python -I -B bridge.py observe
 Maintainer: HomeLab
 Execution: Desktop child process
 Trigger: AWAC dashboard request or status stream

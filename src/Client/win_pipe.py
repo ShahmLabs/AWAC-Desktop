@@ -4,6 +4,10 @@ No network or unauthenticated fallback.
 
 Name: win_pipe.py
 Component: AWAC Desktop
+Summary: Exchange framed JSON with local AWAC endpoints.
+Description: Check the server owner on client connections and use the caller's Windows identity when dispatching requests. Limit each frame to 4096 bytes.
+Parameters: client(name, request, timeout=10) uses seconds. Pipe(name, sids, dispatch, api=None) uses the Windows API by default.
+Example: client('AWAC-Production', {'action': 'status'})
 Maintainer: HomeLab
 Execution: Imported Windows IPC module
 Trigger: A client call or an explicit server start
