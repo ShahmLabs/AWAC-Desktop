@@ -1,0 +1,1 @@
+controller.patch -text whitespace=cr-at-eol,-blank-at-eol
