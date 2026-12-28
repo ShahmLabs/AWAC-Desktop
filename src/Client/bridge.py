@@ -26,6 +26,7 @@ FIELDS=('Ollama','WhisperSubs','HEVC encoding','PhotoPrism','Nextcloud','Trainin
 MODES=('normal','maintenance','training')
 RESIDENCY_STATES=('unloaded','loading','loaded','unloading','recovering','failed')
 CONTEXT_CHANGES=('residency-context-64k','residency-context-128k')
+GAME_ACTIONS=('residency-game-allow','residency-game-protect')
 RP_LOADS=('residency-load-rp',) + tuple(f'residency-load-rp-mtp{i}' for i in range(1,5))
 PROFILE_FIELDS=('profile','target','pocketrisu','draft')
 
@@ -101,6 +102,10 @@ def present(status,telemetry):
             number=residency.get(key)
             if type(number) in (int,float) and 0<=number<=maximum:result['residency'][key]=number
         model_status(residency,result['residency'])
+        game=residency.get('game_name')
+        if isinstance(game,str) and game.isprintable() and 0<len(game)<=160:
+            result['residency'].update(game_name=game,game_override=residency.get('game_override') is True,
+                                       game_can_override=residency.get('game_can_override') is True)
         cancel_id=residency.get('cancel_id')
         if (residency['state']=='loading' and isinstance(cancel_id,str)
                 and re.fullmatch('[0-9a-f]{32}',cancel_id)):
@@ -180,17 +185,20 @@ def command(client,store,action):
     if re.fullmatch('residency-cancel-[0-9a-f]{32}',action):
         result=unwrap(client('AWAC-Production',{'action':'residency-cancel','id':action[-32:]},timeout=5))
         return {'ok':result=={'accepted':True},'message':'Cancellation requested.'}
-    residency_actions=('residency-load','residency-load-64k','residency-load-128k','residency-unload',*RP_LOADS,*CONTEXT_CHANGES)
+    residency_actions=('residency-load','residency-load-64k','residency-load-128k','residency-unload',*GAME_ACTIONS,*RP_LOADS,*CONTEXT_CHANGES)
     if action not in ('normal','maintenance','acquire','release','ai-disable','ai-enable',*residency_actions):raise ValueError('Unsupported action')
     s=observe(client)
     if action in residency_actions:
         residency=s.get('residency')
+        if (residency and residency.get('game_name') and not residency.get('game_override')
+                and action not in GAME_ACTIONS and action!='residency-unload'):
+            return {'ok':False,'message':'Game Mode is protecting GPU memory. Check the game controls above.'}
         if (not s['ready'] or s['mode']!='normal' or s['details']['AI availability']!='Enabled'
                 or s['details']['Training lease']!='None recorded' or store.status()!='None'
                 or s['details']['Ollama update'] not in ('No transaction database','No pending intent')
                 or not residency or residency['can_change'] is not True
                 or (action in CONTEXT_CHANGES and not residency.get('quick_context'))
-                or (action not in CONTEXT_CHANGES and residency['action'] != ('unload' if action=='residency-unload' else 'load'))
+                or (action not in GAME_ACTIONS and action not in CONTEXT_CHANGES and residency['action'] != ('unload' if action=='residency-unload' else 'load'))
                 or (action in RP_LOADS and residency.get('rp_selection') is not True)
                 or (action in ('residency-load-64k','residency-load-128k')
                     and residency.get('context_selection') is not True)):

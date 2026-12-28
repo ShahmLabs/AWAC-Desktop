@@ -120,6 +120,12 @@ public sealed class Dashboard : Window
 
 	private long observationGeneration;
 
+	private readonly WrapPanel gameControls = new WrapPanel { Visibility = Visibility.Collapsed };
+	private readonly TextBlock gameStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 8) };
+	private readonly System.Windows.Controls.Button gameButton = MakeResidencyButton("Allow large models");
+	private bool gameBlocked;
+	private bool gameOverride;
+
 	private readonly System.Windows.Controls.Button residencyButton = MakeResidencyButton("Load 27B");
 
 	private readonly WrapPanel rpControls = new WrapPanel
@@ -503,6 +509,15 @@ public sealed class Dashboard : Window
 		{
 			await RequestResidency(roleplay: false);
 		};
+		gameButton.Width = double.NaN;
+		gameButton.ToolTip = "Allow 12B and 27B for this game session. Memory limits stay active. No model loads automatically.";
+		gameButton.Click += async delegate
+		{
+			await SendResidency(gameOverride ? "residency-game-protect" : "residency-game-allow");
+		};
+		gameControls.Children.Add(gameStatus);
+		gameControls.Children.Add(gameButton);
+		stackPanel6.Children.Add(gameControls);
 		WrapPanel wrapPanel3 = new WrapPanel
 		{
 			Children = { (UIElement)ResidencyLabel("Coding · DavidAU 27B") }
@@ -1475,9 +1490,10 @@ public sealed class Dashboard : Window
 		SetEnabled(control, flag2);
 		bool flag10 = liveBackend == "R11" && flag6 && flag5 && flag7 && aiPhase == "Enabled" && residencyCanChange;
 		bool canCancel = flag4 && cancelLoadId != "";
-		SetEnabled(residencyButton, canCancel ? !cancelRoleplay : flag10 && (!residencyWillUnload || !roleplayUnload));
-		SetEnabled(residencyContext, !canCancel && residencyButton.IsEnabled && (!residencyWillUnload || liveContext != 0));
-		SetEnabled(roleplayButton, canCancel ? cancelRoleplay : flag10 && rpControls.Visibility == Visibility.Visible && (!residencyWillUnload || roleplayUnload));
+		SetEnabled(gameButton, flag10 && !canCancel && gameControls.Visibility == Visibility.Visible);
+		SetEnabled(residencyButton, canCancel ? !cancelRoleplay : flag10 && (!gameBlocked || residencyWillUnload) && (!residencyWillUnload || !roleplayUnload));
+		SetEnabled(residencyContext, !gameBlocked && !canCancel && residencyButton.IsEnabled && (!residencyWillUnload || liveContext != 0));
+		SetEnabled(roleplayButton, canCancel ? cancelRoleplay : flag10 && (!gameBlocked || residencyWillUnload) && rpControls.Visibility == Visibility.Visible && (!residencyWillUnload || roleplayUnload));
 		SetEnabled(draftSelector, !canCancel && roleplayButton.IsEnabled && !residencyWillUnload);
 		if (mode == "maintenance" || mode == "training" || ModePresentation.IsModeAction(sending ? pendingAction : "") || ModePresentation.IsTransition(current) || flag)
 		{
@@ -1495,6 +1511,8 @@ public sealed class Dashboard : Window
 
 	private void UpdateResidency(JsonElement observation)
 	{
+		gameBlocked = gameOverride = false;
+		gameControls.Visibility = Visibility.Collapsed;
 		residencyCanChange = false;
 		cancelLoadId = "";
 		residencyWillUnload = false;
@@ -1512,6 +1530,19 @@ public sealed class Dashboard : Window
 			return;
 		}
 		string text = S(value, "state");
+		if (value.TryGetProperty("game_name", out var game) && game.ValueKind == JsonValueKind.String)
+		{
+			gameOverride = value.TryGetProperty("game_override", out var enabled) && enabled.ValueKind == JsonValueKind.True;
+			gameBlocked = !gameOverride;
+			bool eligible = value.TryGetProperty("game_can_override", out var allowed) && allowed.ValueKind == JsonValueKind.True;
+			gameControls.Visibility = Visibility.Visible;
+			gameButton.Visibility = eligible ? Visibility.Visible : Visibility.Collapsed;
+			gameButton.Content = gameOverride ? "Restore protection" : "Allow large models";
+			gameStatus.Foreground = gameOverride ? Green : Muted;
+			gameStatus.Text = $"Game Mode · {game.GetString()}\n" + (gameOverride
+				? "Large models allowed this session. Memory limits remain active."
+				: "New 12B and 27B loads paused to save GPU memory.");
+		}
 		string text2 = S(value, "action");
 		string text3 = S(value, "profile");
 		bool flag = ((text3 == "rp" || text3 == "rp-intel") ? true : false);
