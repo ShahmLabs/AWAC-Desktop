@@ -12,43 +12,43 @@
     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
   </PropertyGroup>
   <PropertyGroup>
-    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationIcon>Assets/Icons/app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RootNamespace />
   </PropertyGroup>
   <ItemGroup>
     <None Remove="app.baml" />
-    <None Remove="AWAC.Icons.awac.ico" />
-    <None Remove="AWAC.Icons.draining.ico" />
-    <None Remove="AWAC.Icons.fault.ico" />
-    <None Remove="AWAC.Icons.maintenance.ico" />
-    <None Remove="AWAC.Icons.normal.ico" />
-    <None Remove="AWAC.Icons.notready.ico" />
-    <None Remove="AWAC.Icons.offline.ico" />
-    <None Remove="AWAC.Icons.preparing.ico" />
-    <None Remove="AWAC.Icons.reconnecting.ico" />
-    <None Remove="AWAC.Icons.recovering.ico" />
-    <None Remove="AWAC.Icons.releasing.ico" />
-    <None Remove="AWAC.Icons.restoring.ico" />
-    <None Remove="AWAC.Icons.starting.ico" />
-    <None Remove="AWAC.Icons.training.ico" />
-    <None Remove="AWAC.Icons.transition.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.awac.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.draining.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.fault.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.maintenance.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.normal.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.notready.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.offline.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.preparing.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.reconnecting.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.recovering.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.releasing.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.restoring.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.starting.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.training.ico" />
+    <None Remove="Assets/Icons/AWAC.Icons.transition.ico" />
     <Resource Include="app.baml" />
-    <EmbeddedResource Include="AWAC.Icons.awac.ico" LogicalName="AWAC.Icons.awac.ico" />
-    <EmbeddedResource Include="AWAC.Icons.draining.ico" LogicalName="AWAC.Icons.draining.ico" />
-    <EmbeddedResource Include="AWAC.Icons.fault.ico" LogicalName="AWAC.Icons.fault.ico" />
-    <EmbeddedResource Include="AWAC.Icons.maintenance.ico" LogicalName="AWAC.Icons.maintenance.ico" />
-    <EmbeddedResource Include="AWAC.Icons.normal.ico" LogicalName="AWAC.Icons.normal.ico" />
-    <EmbeddedResource Include="AWAC.Icons.notready.ico" LogicalName="AWAC.Icons.notready.ico" />
-    <EmbeddedResource Include="AWAC.Icons.offline.ico" LogicalName="AWAC.Icons.offline.ico" />
-    <EmbeddedResource Include="AWAC.Icons.preparing.ico" LogicalName="AWAC.Icons.preparing.ico" />
-    <EmbeddedResource Include="AWAC.Icons.reconnecting.ico" LogicalName="AWAC.Icons.reconnecting.ico" />
-    <EmbeddedResource Include="AWAC.Icons.recovering.ico" LogicalName="AWAC.Icons.recovering.ico" />
-    <EmbeddedResource Include="AWAC.Icons.releasing.ico" LogicalName="AWAC.Icons.releasing.ico" />
-    <EmbeddedResource Include="AWAC.Icons.restoring.ico" LogicalName="AWAC.Icons.restoring.ico" />
-    <EmbeddedResource Include="AWAC.Icons.starting.ico" LogicalName="AWAC.Icons.starting.ico" />
-    <EmbeddedResource Include="AWAC.Icons.training.ico" LogicalName="AWAC.Icons.training.ico" />
-    <EmbeddedResource Include="AWAC.Icons.transition.ico" LogicalName="AWAC.Icons.transition.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.awac.ico" LogicalName="AWAC.Icons.awac.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.draining.ico" LogicalName="AWAC.Icons.draining.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.fault.ico" LogicalName="AWAC.Icons.fault.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.maintenance.ico" LogicalName="AWAC.Icons.maintenance.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.normal.ico" LogicalName="AWAC.Icons.normal.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.notready.ico" LogicalName="AWAC.Icons.notready.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.offline.ico" LogicalName="AWAC.Icons.offline.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.preparing.ico" LogicalName="AWAC.Icons.preparing.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.reconnecting.ico" LogicalName="AWAC.Icons.reconnecting.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.recovering.ico" LogicalName="AWAC.Icons.recovering.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.releasing.ico" LogicalName="AWAC.Icons.releasing.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.restoring.ico" LogicalName="AWAC.Icons.restoring.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.starting.ico" LogicalName="AWAC.Icons.starting.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.training.ico" LogicalName="AWAC.Icons.training.ico" />
+    <EmbeddedResource Include="Assets/Icons/AWAC.Icons.transition.ico" LogicalName="AWAC.Icons.transition.ico" />
   </ItemGroup>
-  <ItemGroup><None Update="Client/*.py;Set-ControllerPolicy.ps1" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><None Update="Client/*.py" CopyToOutputDirectory="PreserveNewest" /><None Update="Policy/Set-ControllerPolicy.ps1" TargetPath="Set-ControllerPolicy.ps1" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>

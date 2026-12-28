@@ -16,6 +16,6 @@ The [release ZIP](https://github.com/ShahmLabs/AWAC-Desktop/releases/latest) inc
 
 - [Dashboard.cs](src/AwacNative/Dashboard.cs) renders the WPF controls. [ModePresentation.cs](src/AwacNative/ModePresentation.cs) maps controller state to the displayed mode.
 - [win_pipe.py](src/Client/win_pipe.py) handles the Windows pipe connection. The controller must be running for integration checks.
-- [The deployment copy](deployed/AWAC/Desktop) records the installed policy script. Edit [the source copy](src/Set-ControllerPolicy.ps1) for future builds.
+- [The deployment copy](deployed/AWAC/Desktop) records the installed policy script. Edit [the source copy](src/Policy/Set-ControllerPolicy.ps1) for future builds.
 
 The project targets x64 Windows. A successful build checks the client and its packaged resources. It does not exercise the live controller.
