@@ -194,6 +194,12 @@ public sealed class Dashboard : Window
 	private string cancelLoadId = "";
 	private bool cancelRoleplay;
 
+	private readonly System.Windows.Controls.Button qwenButton = MakeResidencyButton("Load 35B");
+
+	private readonly WrapPanel qwenControls = new WrapPanel { Visibility = Visibility.Collapsed };
+
+	private bool qwenActive;
+
 	private readonly Dictionary<string, TextBlock> workloadBadges = new Dictionary<string, TextBlock>();
 
 	private readonly System.Windows.Controls.ListBox activity = new System.Windows.Controls.ListBox();
@@ -510,7 +516,7 @@ public sealed class Dashboard : Window
 			await RequestResidency(roleplay: false);
 		};
 		gameButton.Width = double.NaN;
-		gameButton.ToolTip = "Allow 12B and 27B for this game session. Memory limits stay active. No model loads automatically.";
+		gameButton.ToolTip = "Allow 12B, 27B and 35B for this game session. Memory limits stay active. No model loads automatically.";
 		gameButton.Click += async delegate
 		{
 			await SendResidency(gameOverride ? "residency-game-protect" : "residency-game-allow");
@@ -530,6 +536,11 @@ public sealed class Dashboard : Window
 		residencyContext.Children.Add(context128);
 		wrapPanel3.Children.Add(residencyContext);
 		wrapPanel3.Children.Add(residencyButton);
+		qwenButton.IsEnabled = false;
+		qwenButton.Click += async delegate { await RequestResidency(roleplay: false, qwen: true); };
+		qwenControls.Children.Add(ResidencyLabel("Coding · Qwen4 Heretic 35B-A3B · 128K"));
+		qwenControls.Children.Add(qwenButton);
+		stackPanel6.Children.Add(qwenControls);
 		AutomationProperties.SetName((DependencyObject)(object)draftSelector, "Gemma 4 12B speculative decoding");
 		roleplayButton.IsEnabled = false;
 		roleplayButton.Click += async delegate
@@ -1491,7 +1502,8 @@ public sealed class Dashboard : Window
 		bool flag10 = liveBackend == "R11" && flag6 && flag5 && flag7 && aiPhase == "Enabled" && residencyCanChange;
 		bool canCancel = flag4 && cancelLoadId != "";
 		SetEnabled(gameButton, flag10 && !canCancel && gameControls.Visibility == Visibility.Visible);
-		SetEnabled(residencyButton, canCancel ? !cancelRoleplay : flag10 && (!gameBlocked || residencyWillUnload) && (!residencyWillUnload || !roleplayUnload));
+		SetEnabled(qwenButton, canCancel ? qwenActive : flag10 && (!gameBlocked || residencyWillUnload) && (!residencyWillUnload || qwenActive));
+		SetEnabled(residencyButton, !qwenActive && (canCancel ? !cancelRoleplay : flag10 && (!gameBlocked || residencyWillUnload) && (!residencyWillUnload || !roleplayUnload)));
 		SetEnabled(residencyContext, !gameBlocked && !canCancel && residencyButton.IsEnabled && (!residencyWillUnload || liveContext != 0));
 		SetEnabled(roleplayButton, canCancel ? cancelRoleplay : flag10 && (!gameBlocked || residencyWillUnload) && rpControls.Visibility == Visibility.Visible && (!residencyWillUnload || roleplayUnload));
 		SetEnabled(draftSelector, !canCancel && roleplayButton.IsEnabled && !residencyWillUnload);
@@ -1516,6 +1528,8 @@ public sealed class Dashboard : Window
 		residencyCanChange = false;
 		cancelLoadId = "";
 		residencyWillUnload = false;
+		qwenActive = false;
+		qwenControls.Visibility = Visibility.Collapsed;
 		liveContext = 0;
 		roleplayUnload = false;
 		if (observation.ValueKind != JsonValueKind.Object || !observation.TryGetProperty("residency", out var value) || value.ValueKind != JsonValueKind.Object)
@@ -1541,7 +1555,7 @@ public sealed class Dashboard : Window
 			gameStatus.Foreground = gameOverride ? Green : Muted;
 			gameStatus.Text = $"Game Mode · {game.GetString()}\n" + (gameOverride
 				? "Large models allowed this session. Memory limits remain active."
-				: "New 12B and 27B loads paused to save GPU memory.");
+				: "New 12B, 27B and 35B loads paused to save GPU memory.");
 		}
 		string text2 = S(value, "action");
 		string text3 = S(value, "profile");
@@ -1549,6 +1563,11 @@ public sealed class Dashboard : Window
 		bool flag2 = flag;
 		bool flag3 = S(value, "target") == "rp";
 		cancelRoleplay = flag3;
+		if (value.TryGetProperty("qwen4_available", out var available) && available.ValueKind == JsonValueKind.True)
+		{
+			qwenControls.Visibility = Visibility.Visible;
+			qwenActive = value.TryGetProperty("qwen4", out var qwen) && qwen.ValueKind == JsonValueKind.True;
+		}
 		if (text == "loading" && value.TryGetProperty("cancel_id", out var id))
 		{
 			cancelLoadId = id.GetString() ?? "";
@@ -1569,13 +1588,15 @@ public sealed class Dashboard : Window
 			flag = flag5;
 		}
 		wrapPanel.Visibility = ((!flag) ? Visibility.Collapsed : Visibility.Visible);
-		residencyButton.Content = cancelLoadId != "" && !cancelRoleplay ? "Cancel load" : ((residencyWillUnload && !roleplayUnload) ? "Unload 27B" : "Load 27B");
+		qwenButton.Content = qwenActive && cancelLoadId != "" ? "Cancel load" : (qwenActive && residencyWillUnload ? "Unload 35B" : "Load 35B");
+		residencyButton.Content = qwenActive ? "Load 27B" : cancelLoadId != "" && !cancelRoleplay ? "Cancel load" : ((residencyWillUnload && !roleplayUnload) ? "Unload 27B" : "Load 27B");
 		roleplayButton.Content = cancelLoadId != "" && cancelRoleplay ? "Cancel load" : (roleplayUnload ? "Unload 12B" : "Load 12B");
 		string text5 = text3 switch
 		{
 			"rp" => "RTX 3090 · 12B + 4B",
 			"rp-intel" => "RTX 3090 · 12B / Intel · 4B",
 			"compact" => "RTX 3090 · 4B (4K)",
+			"large" when qwenActive => "RTX 3090 · Qwen4 35B / Intel · 4B",
 			"large" when value.TryGetProperty("compact_4b", out var compact) && compact.ValueKind == JsonValueKind.True
 				=> "RTX 3090 · 27B + 4B (4K)",
 			"large" => "RTX 3090 · 27B / Intel · 4B", 
@@ -1597,7 +1618,7 @@ public sealed class Dashboard : Window
 				draftSelector.SelectedIndex = @int;
 			}
 		}
-		string text7 = ((flag3 || flag2) ? "12B" : "27B");
+		string text7 = ((flag3 || flag2) ? "12B" : qwenActive ? "35B" : "27B");
 		string text8 = ((flag4 && text == "unloaded") ? "" : (text7 + " " + text));
 		string text9 = ((text == "loaded") ? "Unload before switching models." : "");
 		JsonElement value5;
@@ -1682,9 +1703,9 @@ public sealed class Dashboard : Window
 		await SendResidency(context == 65536 ? "residency-context-64k" : "residency-context-128k");
 	}
 
-	private async Task RequestResidency(bool roleplay)
+	private async Task RequestResidency(bool roleplay, bool qwen = false)
 	{
-		if (sending || !(roleplay ? roleplayButton : residencyButton).IsEnabled)
+		if (sending || !(roleplay ? roleplayButton : qwen ? qwenButton : residencyButton).IsEnabled)
 		{
 			return;
 		}
@@ -1697,6 +1718,10 @@ public sealed class Dashboard : Window
 		if (residencyWillUnload)
 		{
 			action = "residency-unload";
+		}
+		else if (qwen)
+		{
+			action = "residency-load-qwen4";
 		}
 		else if (roleplay)
 		{

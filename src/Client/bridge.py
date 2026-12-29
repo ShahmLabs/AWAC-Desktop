@@ -101,6 +101,8 @@ def present(status,telemetry):
         for key,maximum in (('progress',100),('elapsed_seconds',86400)):
             number=residency.get(key)
             if type(number) in (int,float) and 0<=number<=maximum:result['residency'][key]=number
+        if residency.get('qwen4_available') is True:
+            result['residency'].update(qwen4_available=True, qwen4=residency.get('qwen4') is True)
         model_status(residency,result['residency'])
         game=residency.get('game_name')
         if isinstance(game,str) and game.isprintable() and 0<len(game)<=160:
@@ -118,7 +120,7 @@ def present(status,telemetry):
 
 def running_27b():
     small='qwen3.5:4b-q4_K_M'
-    large=('huihui_ai/Qwen3.8-abliterated:latest','DavidAU/Qwen3.8-27B-Turbo-Fable-Cold-Fusion:iq4_xs')
+    large=('huihui_ai/Qwen3.8-abliterated:latest','DavidAU/Qwen3.8-27B-Turbo-Fable-Cold-Fusion:iq4_xs','OS-Software/Qwen4-35B-A3B-Heretic-v3:ud-iq4_xs')
     try:
         with closing(HTTPConnection('127.0.0.1',11434,timeout=2)) as connection:
             connection.request('GET','/api/ps')
@@ -185,7 +187,7 @@ def command(client,store,action):
     if re.fullmatch('residency-cancel-[0-9a-f]{32}',action):
         result=unwrap(client('AWAC-Production',{'action':'residency-cancel','id':action[-32:]},timeout=5))
         return {'ok':result=={'accepted':True},'message':'Cancellation requested.'}
-    residency_actions=('residency-load','residency-load-64k','residency-load-128k','residency-unload',*GAME_ACTIONS,*RP_LOADS,*CONTEXT_CHANGES)
+    residency_actions=('residency-load','residency-load-64k','residency-load-128k','residency-load-qwen4','residency-unload',*GAME_ACTIONS,*RP_LOADS,*CONTEXT_CHANGES)
     if action not in ('normal','maintenance','acquire','release','ai-disable','ai-enable',*residency_actions):raise ValueError('Unsupported action')
     s=observe(client)
     if action in residency_actions:
@@ -199,6 +201,7 @@ def command(client,store,action):
                 or not residency or residency['can_change'] is not True
                 or (action in CONTEXT_CHANGES and not residency.get('quick_context'))
                 or (action not in GAME_ACTIONS and action not in CONTEXT_CHANGES and residency['action'] != ('unload' if action=='residency-unload' else 'load'))
+                or (action=='residency-load-qwen4' and not residency.get('qwen4_available'))
                 or (action in RP_LOADS and residency.get('rp_selection') is not True)
                 or (action in ('residency-load-64k','residency-load-128k')
                     and residency.get('context_selection') is not True)):
