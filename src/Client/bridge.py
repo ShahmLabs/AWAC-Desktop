@@ -187,7 +187,7 @@ def command(client,store,action):
     if re.fullmatch('residency-cancel-[0-9a-f]{32}',action):
         result=unwrap(client('AWAC-Production',{'action':'residency-cancel','id':action[-32:]},timeout=5))
         return {'ok':result=={'accepted':True},'message':'Cancellation requested.'}
-    residency_actions=('residency-load','residency-load-64k','residency-load-128k','residency-load-qwen4','residency-unload',*GAME_ACTIONS,*RP_LOADS,*CONTEXT_CHANGES)
+    residency_actions=('residency-load','residency-load-64k','residency-load-128k','residency-load-qwen4','residency-load-qwen4-64k','residency-unload',*GAME_ACTIONS,*RP_LOADS,*CONTEXT_CHANGES)
     if action not in ('normal','maintenance','acquire','release','ai-disable','ai-enable',*residency_actions):raise ValueError('Unsupported action')
     s=observe(client)
     if action in residency_actions:
@@ -201,7 +201,7 @@ def command(client,store,action):
                 or not residency or residency['can_change'] is not True
                 or (action in CONTEXT_CHANGES and not residency.get('quick_context'))
                 or (action not in GAME_ACTIONS and action not in CONTEXT_CHANGES and residency['action'] != ('unload' if action=='residency-unload' else 'load'))
-                or (action=='residency-load-qwen4' and not residency.get('qwen4_available'))
+                or (action in ('residency-load-qwen4','residency-load-qwen4-64k') and not residency.get('qwen4_available'))
                 or (action in RP_LOADS and residency.get('rp_selection') is not True)
                 or (action in ('residency-load-64k','residency-load-128k')
                     and residency.get('context_selection') is not True)):

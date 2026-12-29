@@ -175,6 +175,29 @@ public sealed class Dashboard : Window
 		Margin = new Thickness(8.0, 0.0, 8.0, 0.0)
 	};
 
+	private readonly StackPanel qwenContext = new StackPanel
+	{
+		Orientation = System.Windows.Controls.Orientation.Horizontal,
+		VerticalAlignment = VerticalAlignment.Center,
+		Width = 144.0,
+		Margin = new Thickness(4.0, 0.0, 8.0, 8.0),
+		Visibility = Visibility.Collapsed
+	};
+
+	private readonly System.Windows.Controls.RadioButton qwen64 = new System.Windows.Controls.RadioButton
+	{
+		Content = "64K",
+		Foreground = Ink
+	};
+
+	private readonly System.Windows.Controls.RadioButton qwen128 = new System.Windows.Controls.RadioButton
+	{
+		Content = "128K",
+		Foreground = Ink,
+		IsChecked = true,
+		Margin = new Thickness(8.0, 0.0, 8.0, 0.0)
+	};
+
 	private readonly TextBlock residencyStatus = new TextBlock();
 
 	private readonly System.Windows.Controls.ProgressBar residencyProgress = new System.Windows.Controls.ProgressBar
@@ -538,7 +561,14 @@ public sealed class Dashboard : Window
 		wrapPanel3.Children.Add(residencyButton);
 		qwenButton.IsEnabled = false;
 		qwenButton.Click += async delegate { await RequestResidency(roleplay: false, qwen: true); };
-		qwenControls.Children.Add(ResidencyLabel("Coding · Qwen4 Heretic 35B-A3B · 128K"));
+		qwenControls.Children.Add(ResidencyLabel("Coding · Qwen4 Heretic 35B-A3B"));
+		AutomationProperties.SetName(qwenContext, "Qwen4 context length");
+		qwen64.Click += async delegate { await ChangeContext(65536); };
+		qwen128.Click += async delegate { await ChangeContext(131072); };
+		qwenContext.Children.Add(qwen64);
+		qwenContext.Children.Add(qwen128);
+		qwenContext.Visibility = Visibility.Visible;
+		qwenControls.Children.Add(qwenContext);
 		qwenControls.Children.Add(qwenButton);
 		stackPanel6.Children.Add(qwenControls);
 		AutomationProperties.SetName((DependencyObject)(object)draftSelector, "Gemma 4 12B speculative decoding");
@@ -1504,6 +1534,7 @@ public sealed class Dashboard : Window
 		SetEnabled(gameButton, flag10 && !canCancel && gameControls.Visibility == Visibility.Visible);
 		SetEnabled(qwenButton, canCancel ? qwenActive : flag10 && (!gameBlocked || residencyWillUnload) && (!residencyWillUnload || qwenActive));
 		SetEnabled(residencyButton, !qwenActive && (canCancel ? !cancelRoleplay : flag10 && (!gameBlocked || residencyWillUnload) && (!residencyWillUnload || !roleplayUnload)));
+		SetEnabled(qwenContext, !gameBlocked && !canCancel && qwenButton.IsEnabled && (!residencyWillUnload || liveContext != 0));
 		SetEnabled(residencyContext, !gameBlocked && !canCancel && residencyButton.IsEnabled && (!residencyWillUnload || liveContext != 0));
 		SetEnabled(roleplayButton, canCancel ? cancelRoleplay : flag10 && (!gameBlocked || residencyWillUnload) && rpControls.Visibility == Visibility.Visible && (!residencyWillUnload || roleplayUnload));
 		SetEnabled(draftSelector, !canCancel && roleplayButton.IsEnabled && !residencyWillUnload);
@@ -1657,11 +1688,11 @@ public sealed class Dashboard : Window
 			}
 			if (text13 == "64K")
 			{
-				context64.IsChecked = true;
+				(qwenActive ? qwen64 : context64).IsChecked = true;
 			}
 			if (text13 == "128K")
 			{
-				context128.IsChecked = true;
+				(qwenActive ? qwen128 : context128).IsChecked = true;
 			}
 		}
 		residencyStatus.Text = string.Join(" · ", new string[7] { text5, text8, text13, text6, text10, text11, text9 }.Where((string value10) => !string.IsNullOrWhiteSpace(value10))) + text12;
@@ -1696,7 +1727,7 @@ public sealed class Dashboard : Window
 
 	private async Task ChangeContext(int context)
 	{
-		if (sending || !residencyContext.IsEnabled || liveContext == 0 || liveContext == context)
+		if (sending || !(qwenActive ? qwenContext : residencyContext).IsEnabled || liveContext == 0 || liveContext == context)
 		{
 			return;
 		}
@@ -1721,7 +1752,7 @@ public sealed class Dashboard : Window
 		}
 		else if (qwen)
 		{
-			action = "residency-load-qwen4";
+			action = qwen64.IsChecked == true ? "residency-load-qwen4-64k" : "residency-load-qwen4";
 		}
 		else if (roleplay)
 		{
