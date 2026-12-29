@@ -125,6 +125,7 @@ public sealed class Dashboard : Window
 	private readonly System.Windows.Controls.Button gameButton = MakeResidencyButton("Allow large models");
 	private bool gameBlocked;
 	private bool gameOverride;
+	private readonly GameMemory gameMemory = new();
 
 	private readonly System.Windows.Controls.Button residencyButton = MakeResidencyButton("Load 27B");
 
@@ -1102,6 +1103,7 @@ public sealed class Dashboard : Window
 		if (exiting) return;
 		exiting = true;
 		timer.Stop();
+		gameMemory.Restore();
 		try { feed?.StandardInput.Close(); } catch (IOException) { }
 		tray.Visible = false;
 		tray.Dispose();
@@ -1261,6 +1263,7 @@ public sealed class Dashboard : Window
 
 	private void Delayed()
 	{
+		gameMemory.Restore();
 		ready = false;
 		current = "Reconnecting";
 		cancelLoadId = "";
@@ -1565,6 +1568,7 @@ public sealed class Dashboard : Window
 		roleplayUnload = false;
 		if (observation.ValueKind != JsonValueKind.Object || !observation.TryGetProperty("residency", out var value) || value.ValueKind != JsonValueKind.Object)
 		{
+			gameMemory.Restore();
 			residencyContext.Visibility = Visibility.Visible;
 			rpControls.Visibility = Visibility.Visible;
 			residencyButton.Content = "Load 27B";
@@ -1575,7 +1579,9 @@ public sealed class Dashboard : Window
 			return;
 		}
 		string text = S(value, "state");
-		if (value.TryGetProperty("game_name", out var game) && game.ValueKind == JsonValueKind.String)
+		string? games = value.TryGetProperty("game_name", out var game) && game.ValueKind == JsonValueKind.String ? game.GetString() : null;
+		gameMemory.Update(games);
+		if (games != null)
 		{
 			gameOverride = value.TryGetProperty("game_override", out var enabled) && enabled.ValueKind == JsonValueKind.True;
 			gameBlocked = !gameOverride;
@@ -1584,7 +1590,7 @@ public sealed class Dashboard : Window
 			gameButton.Visibility = eligible ? Visibility.Visible : Visibility.Collapsed;
 			gameButton.Content = gameOverride ? "Restore protection" : "Allow large models";
 			gameStatus.Foreground = gameOverride ? Green : Muted;
-			gameStatus.Text = $"Game Mode · {game.GetString()}\n" + (gameOverride
+			gameStatus.Text = $"Game Mode · {games}\n" + (gameOverride
 				? "Large models allowed this session. Memory limits remain active."
 				: "New 12B, 27B and 35B loads paused to save GPU memory.");
 		}
