@@ -1668,6 +1668,10 @@ public sealed class Dashboard : Window
 		}
 		if (stage.Length == 2)
 		{
+			if (qwenActive && stage[1] == "rtx-27b")
+			{
+				stage[1] = "Qwen4 35B";
+			}
 			text10 = stage[0] switch
 			{
 				"drain" => "Waiting for active requests",
