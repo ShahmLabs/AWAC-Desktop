@@ -1408,15 +1408,16 @@ public sealed class Dashboard : Window
 		qwenButton.Content = qwenActive && cancelLoadId != "" ? "Cancel load" : (qwenActive && residencyWillUnload ? "Unload 35B" : "Load 35B");
 		residencyButton.Content = qwenActive ? "Load 27B" : cancelLoadId != "" && !cancelRoleplay ? "Cancel load" : ((residencyWillUnload && !roleplayUnload) ? "Unload 27B" : "Load 27B");
 		roleplayButton.Content = cancelLoadId != "" && cancelRoleplay ? "Cancel load" : (roleplayUnload ? "Unload 12B" : "Load 12B");
+		bool compactHelper = value.TryGetProperty("compact_4b", out var compact) && compact.ValueKind == JsonValueKind.True;
+		bool smallOnRtx = compactHelper && value.TryGetProperty("context", out var codingContext) && codingContext.TryGetInt32(out int size) && size == 65536;
+		string codingName = qwenActive ? "Qwen4 35B" : "27B";
 		string text5 = text3 switch
 		{
 			"rp" => "RTX 3090 · 12B + 4B",
 			"rp-intel" => "RTX 3090 · 12B / Intel · 4B",
 			"compact" => "RTX 3090 · 4B (4K)",
-			"large" when qwenActive => "RTX 3090 · Qwen4 35B / Intel · 4B",
-			"large" when value.TryGetProperty("compact_4b", out var compact) && compact.ValueKind == JsonValueKind.True
-				=> "RTX 3090 · 27B + 4B (4K)",
-			"large" => "RTX 3090 · 27B / Intel · 4B", 
+			"large" when smallOnRtx => $"RTX 3090 · {codingName} + 4B (4K)",
+			"large" => $"RTX 3090 · {codingName} / Intel · 4B" + (compactHelper ? " (4K)" : ""),
 			"normal" => "RTX 3090 · 4B", 
 			"intel" => "Intel · 4B", 
 			_ => "", 
