@@ -22,7 +22,7 @@ import json, os, sys, pathlib, ctypes, re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException
-FIELDS=('Ollama','WhisperSubs','HEVC encoding','PhotoPrism','Nextcloud','Training lease','Transition','Ollama update','Monitoring','Last event','Controller health','Backend version','Staged backend','AI availability')
+FIELDS=('Ollama','Training lease','Transition','Ollama update','Monitoring','Last event','Controller health','Backend version','Staged backend','AI availability')
 MODES=('normal','maintenance','training')
 RESIDENCY_STATES=('unloaded','loading','loaded','unloading','recovering','failed')
 CONTEXT_CHANGES=('residency-context-64k','residency-context-128k')
@@ -277,24 +277,6 @@ def command(client,store,action):
     if action=='release':store.released()
     return {'ok':True,'message':'Controller acknowledged request. Verify resulting state.'}
 
-def pocketrisu_status():
-    """Independent local HTTP readiness. Do not infer service state from model placement."""
-    try:
-        with closing(HTTPConnection('127.0.0.1', 6001, timeout=1.5)) as connection:
-            connection.request('GET', '/', headers={'Connection':'close'})
-            with connection.getresponse() as response:
-                status=response.status
-        return f'Online · HTTP {status}' if 200 <= status < 300 else f'HTTP {status} · Not ready'
-    except (OSError, HTTPException, ValueError):
-        return 'Unreachable · Local HTTP probe'
-
-def observe_ui(client):
-    with ThreadPoolExecutor(max_workers=2) as ex:
-        service=ex.submit(pocketrisu_status)
-        result=observe(client)
-        result['details']['PocketRisu']=service.result()
-    return result
-
 def stream(client,store):
     """Publish read-only snapshots over the desktop's private process pipe."""
     import threading, time
@@ -326,7 +308,6 @@ def stream(client,store):
                     data['_large_loaded']=running_27b()
             return data
         threading.Thread(target=sample,args=(label,read,1.0),daemon=True).start()
-    threading.Thread(target=sample,args=('service',pocketrisu_status,5.0),daemon=True).start()
 
     latest={}
     generation=0
@@ -360,7 +341,6 @@ def stream(client,store):
             resident=telemetry.get('_large_loaded')
             residency['action']=None if resident is None else 'unload' if resident else 'load'
         result['localLease']=store.status()
-        result['details']['PocketRisu']=recent('service',10) or 'Checking…'
         result['generation']=generation
         result['verified']=status is not None and telemetry is not None and result['state'] not in ('Disconnected','Reconnecting')
         print(json.dumps(result),flush=True)
@@ -372,7 +352,7 @@ def main():
     if sys.argv[1:]==['stream']:
         stream(client,store);return
     if sys.argv[1:]==['observe']:
-        result=observe_ui(client);result['localLease']=store.status();print(json.dumps(result));return
+        result=observe(client);result['localLease']=store.status();print(json.dumps(result));return
     if len(sys.argv)==3 and sys.argv[1]=='command':
         try: print(json.dumps(command(client,store,sys.argv[2])))
         except Exception:print(json.dumps({'ok':False,'message':'Request not confirmed. Inspect live state; do not automatically retry.'}));sys.exit(1)

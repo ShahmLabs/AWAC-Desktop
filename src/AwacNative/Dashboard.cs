@@ -71,16 +71,7 @@ public sealed class Dashboard : Window
 
 	private readonly TextBlock version = new TextBlock();
 
-	private readonly TextBlock activeVersion = new TextBlock();
-
-	private readonly TextBlock stagedVersion = new TextBlock();
-
-	private readonly TextBlock recordedLauncher = new TextBlock();
-
-	private string stageRecord = "No staging evidence copied";
-
-	private string launcherRecord = "No staging evidence copied";
-
+	private readonly TextBlock freeVram = new TextBlock();
 	private string liveBackend = "Unavailable";
 
 	private string aiPhase = "Unavailable";
@@ -125,7 +116,6 @@ public sealed class Dashboard : Window
 	private readonly System.Windows.Controls.Button gameButton = MakeResidencyButton("Allow large models");
 	private bool gameBlocked;
 	private bool gameOverride;
-	private readonly GameMemory gameMemory = new();
 
 	private readonly System.Windows.Controls.Button residencyButton = MakeResidencyButton("Load 27B");
 
@@ -224,7 +214,6 @@ public sealed class Dashboard : Window
 
 	private bool qwenActive;
 
-	private readonly Dictionary<string, TextBlock> workloadBadges = new Dictionary<string, TextBlock>();
 
 	private readonly System.Windows.Controls.ListBox activity = new System.Windows.Controls.ListBox();
 
@@ -358,16 +347,11 @@ public sealed class Dashboard : Window
 
 	public Dashboard()
 	{
-		//IL_000c: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0011: Unknown result type (might be due to invalid IL or missing references)
-		//IL_002a: Expected O, but got Unknown
-		//IL_0b6e: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0b79: Expected O, but got Unknown
-		base.Title = "AWAC • Workload Control Center";
-		base.Width = 1040.0;
-		base.Height = 850.0;
-		base.MinWidth = 720.0;
-		base.MinHeight = 520.0;
+		base.Title = "AWAC · Models";
+		base.Width = 900;
+		base.Height = 780;
+		base.MinWidth = 690;
+		base.MinHeight = 520;
 		base.Background = B("#101720");
 		base.Foreground = Ink;
 		base.FontFamily = new System.Windows.Media.FontFamily("Segoe UI");
@@ -417,8 +401,8 @@ public sealed class Dashboard : Window
 		{
 			Children = 
 			{
-				(UIElement)T("AWAC", 28.0, Ink, bold: true),
-				(UIElement)T("WORKLOAD CONTROL CENTER  /  PRODUCTION", 11.0, Muted)
+				(UIElement)T("AWAC", 25.0, Ink, bold: true),
+				(UIElement)freeVram
 			}
 		};
 		dockPanel2.Children.Add(element2);
@@ -429,7 +413,9 @@ public sealed class Dashboard : Window
 		};
 		DockPanel.SetDock(dockPanel3, Dock.Bottom);
 		obj3.Children.Add(dockPanel3);
-		version.Text = "Desktop R11 RP1 UI3  |  Backend unavailable";
+		freeVram.Foreground = Muted;
+		freeVram.Text = "Reading GPU memory…";
+		version.Text = "Model engine unavailable";
 		version.FontSize = 11.0;
 		version.Foreground = Muted;
 		DockPanel.SetDock(version, Dock.Right);
@@ -443,13 +429,15 @@ public sealed class Dashboard : Window
 			BorderThickness = new Thickness(0.0),
 			Foreground = Ink
 		};
+		DockPanel.SetDock(modeFeedback, Dock.Bottom);
+		obj3.Children.Add(modeFeedback);
 		obj3.Children.Add(tabControl);
-		StackPanel stackPanel = Page(tabControl, "Overview");
-		StackPanel stackPanel2 = Page(tabControl, "Workloads");
-		StackPanel stackPanel3 = Page(tabControl, "Updates & activity");
-		StackPanel stackPanel4 = Page(tabControl, "Settings");
-		StackPanel stackPanel5 = Card(stackPanel);
-		stackPanel5.Children.Add(T("OPERATING MODE", 12.0, Muted, bold: true));
+		StackPanel stackPanel = Page(tabControl, "Models");
+		StackPanel stackPanel2 = Page(tabControl, "Training");
+		StackPanel stackPanel3 = Page(tabControl, "Activity");
+		StackPanel stackPanel4 = Page(tabControl, "Preferences");
+		StackPanel stackPanel5 = Card(stackPanel2);
+		stackPanel5.Children.Add(T("Training access", 18, Ink, true));
 		state.FontSize = 29.0;
 		state.FontWeight = FontWeights.SemiBold;
 		state.Foreground = Blue;
@@ -462,7 +450,6 @@ public sealed class Dashboard : Window
 		AutomationProperties.SetName((DependencyObject)(object)modeProgress, "Operating mode transition progress");
 		stackPanel5.Children.Add(modeProgress);
 		stackPanel5.Children.Add(modeProgressText);
-		stackPanel5.Children.Add(modeFeedback);
 		WrapPanel wrapPanel = new WrapPanel
 		{
 			Margin = new Thickness(0.0, 9.0, 0.0, 0.0)
@@ -504,18 +491,23 @@ public sealed class Dashboard : Window
 		lease.Margin = new Thickness(0.0, 8.0, 0.0, 0.0);
 		stackPanel5.Children.Add(lease);
 		StackPanel stackPanel6 = Card(stackPanel);
-		stackPanel6.Children.Add(T("AI AVAILABILITY", 12.0, Muted, bold: true));
-		aiStatus.Text = "Unavailable";
-		aiStatus.FontSize = 18.0;
+		var modelHeader = new DockPanel { LastChildFill = true };
+		stackPanel6.Children.Add(modelHeader);
+		var wrapPanel2 = new WrapPanel();
+		DockPanel.SetDock(wrapPanel2, Dock.Right);
+		modelHeader.Children.Add(wrapPanel2);
+		aiStatus.Text = "Connecting…";
+		aiStatus.FontSize = 18;
 		aiStatus.FontWeight = FontWeights.SemiBold;
 		aiStatus.Foreground = Muted;
-		stackPanel6.Children.Add(aiStatus);
-		stackPanel6.Children.Add(T("Inference controls are available only in Normal mode. The AI enable preference is preserved through Maintenance.", 13.0, Muted));
-		WrapPanel wrapPanel2 = new WrapPanel
-		{
-			Margin = new Thickness(0.0, 7.0, 0.0, 0.0)
-		};
-		stackPanel6.Children.Add(wrapPanel2);
+		modelHeader.Children.Add(aiStatus);
+		residencyStatus.TextWrapping = TextWrapping.Wrap;
+		residencyStatus.Margin = new Thickness(0, 0, 0, 12);
+		residencyStatus.Foreground = Ink;
+		residencyStatus.Text = "Waiting for model status";
+		stackPanel6.Children.Add(residencyStatus);
+		stackPanel6.Children.Add(residencyProgress);
+		stackPanel6.Children.Add(residencyFeedback);
 		array = new(string, string)[2]
 		{
 			("ai-disable", "Disable AI"),
@@ -550,7 +542,7 @@ public sealed class Dashboard : Window
 		stackPanel6.Children.Add(gameControls);
 		WrapPanel wrapPanel3 = new WrapPanel
 		{
-			Children = { (UIElement)ResidencyLabel("Coding · DavidAU 27B") }
+			Children = { (UIElement)ResidencyLabel("DavidAU 27B   ·   Code") }
 		};
 		stackPanel6.Children.Add(wrapPanel3);
 		AutomationProperties.SetName((DependencyObject)(object)residencyContext, "27B context length");
@@ -562,7 +554,7 @@ public sealed class Dashboard : Window
 		wrapPanel3.Children.Add(residencyButton);
 		qwenButton.IsEnabled = false;
 		qwenButton.Click += async delegate { await RequestResidency(roleplay: false, qwen: true); };
-		qwenControls.Children.Add(ResidencyLabel("Coding · Qwen4 Heretic 35B-A3B"));
+		qwenControls.Children.Add(ResidencyLabel("Qwen4 Heretic 35B-A3B   ·   Code"));
 		AutomationProperties.SetName(qwenContext, "Qwen4 context length");
 		qwen64.Click += async delegate { await ChangeContext(65536); };
 		qwen128.Click += async delegate { await ChangeContext(131072); };
@@ -578,17 +570,11 @@ public sealed class Dashboard : Window
 		{
 			await RequestResidency(roleplay: true);
 		};
-		rpControls.Children.Add(ResidencyLabel("Roleplay · Gemma 4 12B · 256K"));
+		rpControls.Children.Add(ResidencyLabel("Gemma 4 12B   ·   Roleplay   ·   256K"));
 		rpControls.Children.Add(draftSelector);
 		rpControls.Children.Add(roleplayButton);
 		stackPanel6.Children.Add(rpControls);
-		residencyStatus.Foreground = Muted;
-		residencyStatus.Text = "Model status unavailable";
-		residencyStatus.TextWrapping = TextWrapping.Wrap;
-		stackPanel6.Children.Add(residencyStatus);
-		stackPanel6.Children.Add(residencyProgress);
-		stackPanel6.Children.Add(residencyFeedback);
-		stackPanel.Children.Add(T("GPU resources  /  RTX 3090 · 24 GiB", 19.0, Ink, bold: true));
+		stackPanel.Children.Add(T("RTX 3090  ·  24 GiB", 17, Ink, true));
 		UniformGrid uniformGrid = new UniformGrid
 		{
 			Columns = 2,
@@ -599,65 +585,17 @@ public sealed class Dashboard : Window
 		AddGraph(uniformGrid, "VRAM allocation (GiB)", 24.0, B("#B6A4FF"));
 		AddGraph(uniformGrid, "GPU power (W)", 400.0, Green);
 		AddGraph(uniformGrid, "GPU temperature (°C)", 100.0, Amber);
-		stackPanel.Children.Add(T("Managed workloads", 19.0, Ink, bold: true));
-		StackPanel p = Card(stackPanel);
-		string[] array2 = new string[6] { "Ollama", "PocketRisu", "WhisperSubs", "HEVC encoding", "PhotoPrism", "Nextcloud" };
-		foreach (string name in array2)
-		{
-			AddWorkloadRow(p, name);
-		}
-		stackPanel2.Children.Add(T("Admission and workload status", 23.0, Ink, bold: true));
-		stackPanel2.Children.Add(T("AI availability is controlled separately in Normal mode on R11. Other workload boundaries remain managed by the operating mode.", 14.0, Muted));
-		array2 = new string[10] { "Ollama", "PocketRisu", "WhisperSubs", "HEVC encoding", "PhotoPrism", "Nextcloud", "Training lease", "Transition", "Controller health", "AI availability" };
-		foreach (string name2 in array2)
-		{
-			AddDetail(stackPanel2, name2, "work:");
-		}
-		stackPanel3.Children.Add(T("Update coordination", 23.0, Ink, bold: true));
-		array2 = new string[4] { "Ollama update", "Monitoring", "Last event", "Transition" };
-		foreach (string name3 in array2)
-		{
-			AddDetail(stackPanel3, name3, "update:");
-		}
-		stackPanel3.Children.Add(T("Observed state changes • current session", 18.0, Ink, bold: true));
+		AddDetail(stackPanel2, "Training lease", "work:");
+		stackPanel3.Children.Add(T("Inference status", 19, Ink, true));
+		AddDetail(stackPanel3, "Ollama", "work:");
+		AddDetail(stackPanel3, "Ollama update", "update:");
+		stackPanel3.Children.Add(T("Model activity this session", 17, Ink, true));
 		activity.Background = Panel;
 		activity.Foreground = Ink;
 		activity.BorderThickness = new Thickness(0.0);
 		activity.MinHeight = 160.0;
 		stackPanel3.Children.Add(activity);
-		stackPanel4.Children.Add(T("Application preferences", 23.0, Ink, bold: true));
-		ReadVersionReceipt();
-		StackPanel stackPanel7 = Card(stackPanel4);
-		stackPanel7.Children.Add(T("Component versions", 19.0, Ink, bold: true));
-		stackPanel7.Children.Add(T("Desktop: 1.0.4 / R11 RP1 UI3", 14.0, Ink));
-		TextBlock[] array3 = new TextBlock[3] { activeVersion, stagedVersion, recordedLauncher };
-		foreach (TextBlock textBlock in array3)
-		{
-			textBlock.Foreground = Muted;
-			textBlock.FontSize = 13.0;
-			textBlock.TextWrapping = TextWrapping.Wrap;
-			textBlock.Margin = new Thickness(0.0, 3.0, 0.0, 3.0);
-			stackPanel7.Children.Add(textBlock);
-		}
-		UpdateVersions("Unavailable", "Unavailable", connected: false);
-		stackPanel7.Children.Add(T("Live backend identity comes from the authenticated controller. A copied staging record is historical, not proof of a running revision.", 12.0, Muted));
-		StackPanel stackPanel8 = Card(stackPanel4);
-		stackPanel8.Children.Add(T("Controller reliability", 19.0, Ink, bold: true));
-		stackPanel8.Children.Add(T("SYSTEM controller • highest privileges. Startup and crash recovery policy changes require Windows administrator approval.", 14.0, Muted));
-		System.Windows.Controls.Button configure = MakeButton("Configure controller reliability  •  UAC");
-		stackPanel8.Children.Add(configure);
-		configure.Click += async delegate
-		{
-			configure.IsEnabled = false;
-			try
-			{
-				await ConfigureController();
-			}
-			finally
-			{
-				configure.IsEnabled = true;
-			}
-		};
+		stackPanel4.Children.Add(T("AWAC at sign-in", 19, Ink, true));
 		StackPanel stackPanel9 = Card(stackPanel4);
 		stackPanel9.Children.Add(T("Desktop startup", 19.0, Ink, bold: true));
 		System.Windows.Controls.CheckBox startup = new System.Windows.Controls.CheckBox
@@ -737,7 +675,7 @@ public sealed class Dashboard : Window
 				System.Windows.MessageBox.Show(this, ex.Message, "Startup setting failed");
 			}
 		};
-		stackPanel4.Children.Add(T("Live controller stream. Closing the dashboard hides it in the notification area. Exiting the application does not release training leases or modify the backend.", 14.0, Muted));
+		stackPanel4.Children.Add(T("Closing the window keeps AWAC in the tray. Exiting leaves models and training leases running.", 14.0, Muted));
 		System.Windows.Controls.Button button5 = MakeButton("Exit AWAC application");
 		button5.Click += delegate
 		{
@@ -792,88 +730,24 @@ public sealed class Dashboard : Window
 			}
 		};
 		timer.Tick += async (_, _) => await SampleGpu();
-		timer.Start();
-		_ = SampleGpu();
+		IsVisibleChanged += async (_, _) =>
+		{
+			if (!IsVisible) { timer.Stop(); return; }
+			timer.Start();
+			await SampleGpu();
+		};
 		_ = ReadFeed();
 	}
 
-	private void ReadVersionReceipt()
-	{
-		try
-		{
-			using JsonDocument jsonDocument = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(baseDir, "Client", "version_receipt.json")));
-			JsonElement rootElement = jsonDocument.RootElement;
-			string text = S(rootElement, "staged");
-			string text2 = S(rootElement, "launcher");
-			string input = S(rootElement, "utc");
-			if ((!(text != "R9") || !(text != "R10") || !(text != "R11")) && (!(text2 != "R7") || !(text2 != "R9") || !(text2 != "R10") || !(text2 != "R11")) && DateTimeOffset.TryParse(input, CultureInfo.InvariantCulture, DateTimeStyles.None, out var result))
-			{
-				stageRecord = text + " (last staging record, " + result.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + ")";
-				launcherRecord = text2 + " (at staging, not live)";
-			}
-		}
-		catch
-		{
-		}
-	}
-
-	private void UpdateVersions(string backend, string staged, bool connected)
+	private void UpdateEngine(string backend)
 	{
 		liveBackend = backend;
-		bool flag;
-		switch (backend)
-		{
-		case "R9":
-		case "R10":
-		case "R11":
-			flag = true;
-			break;
-		default:
-			flag = false;
-			break;
-		}
-		string text = (flag ? backend : (connected ? "Legacy (revision not reported)" : "Unavailable"));
-		version.Text = "Desktop R11 RP1 UI3  |  Backend " + text;
-		activeVersion.Text = "Active backend: " + text;
-		stagedVersion.Text = "Staged backend: " + ((staged.StartsWith("R9 (", StringComparison.Ordinal) || staged.StartsWith("R10 (", StringComparison.Ordinal) || staged.StartsWith("R11 (", StringComparison.Ordinal)) ? staged : stageRecord);
-		recordedLauncher.Text = "Last observed launcher: " + launcherRecord;
+		version.Text = backend is "R9" or "R10" or "R11" ? "Model engine " + backend : "Model engine unavailable";
 	}
 
 	private string StartupCommand(string arg)
 	{
 		return "\"" + Environment.ProcessPath + "\"" + arg;
-	}
-
-	private async Task ConfigureController()
-	{
-		try
-		{
-			string s = File.ReadAllText(System.IO.Path.Combine(baseDir, "Set-ControllerPolicy.ps1"));
-			string text = Convert.ToBase64String(Encoding.Unicode.GetBytes(s));
-			string fileName = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
-			using Process p = Process.Start(new ProcessStartInfo(fileName, "-NoProfile -NoLogo -STA -WindowStyle Hidden -EncodedCommand " + text)
-			{
-				UseShellExecute = true,
-				Verb = "runas"
-			});
-			if (p == null)
-			{
-				throw new InvalidOperationException("Could not start administrator configuration.");
-			}
-			await p.WaitForExitAsync();
-			if (p.ExitCode != 0)
-			{
-				System.Windows.MessageBox.Show(this, "Controller configuration was not applied. See the administrator dialog for details.", "AWAC");
-			}
-		}
-		catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
-		{
-			System.Windows.MessageBox.Show(this, "Administrator approval cancelled. No settings changed.", "AWAC");
-		}
-		catch (Exception ex2)
-		{
-			System.Windows.MessageBox.Show(this, ex2.Message, "Controller configuration failed");
-		}
 	}
 
 	private static TextBlock T(string text, double size, System.Windows.Media.Brush color, bool bold = false)
@@ -931,6 +805,7 @@ public sealed class Dashboard : Window
 		tabs.Items.Add(new TabItem
 		{
 			Header = name,
+			Padding = new Thickness(16, 8, 16, 8),
 			HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch,
 			VerticalContentAlignment = VerticalAlignment.Stretch,
 			Content = new ScrollViewer
@@ -967,96 +842,6 @@ public sealed class Dashboard : Window
 		TextBlock textBlock = T("Awaiting telemetry", 13.0, Muted);
 		stackPanel.Children.Add(textBlock);
 		details.Add(prefix + name, textBlock);
-	}
-
-	private void AddWorkloadRow(StackPanel p, string name)
-	{
-		Grid grid = new Grid
-		{
-			Margin = new Thickness(0.0, 2.0, 0.0, 6.0)
-		};
-		grid.ColumnDefinitions.Add(new ColumnDefinition
-		{
-			Width = new GridLength(32.0)
-		});
-		grid.ColumnDefinitions.Add(new ColumnDefinition
-		{
-			Width = new GridLength(1.0, GridUnitType.Star)
-		});
-		grid.ColumnDefinitions.Add(new ColumnDefinition
-		{
-			Width = GridLength.Auto
-		});
-		TextBlock textBlock = T(name switch
-		{
-			"Ollama" => "\ue945", 
-			"WhisperSubs" => "\ue720", 
-			"HEVC encoding" => "\ue714", 
-			"PhotoPrism" => "\ueb9f", 
-			_ => "\ue753", 
-		}, 17.0, Blue);
-		textBlock.FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets");
-		textBlock.VerticalAlignment = VerticalAlignment.Center;
-		grid.Children.Add(textBlock);
-		StackPanel stackPanel = new StackPanel();
-		stackPanel.Children.Add(T(name, 14.0, Ink, bold: true));
-		TextBlock textBlock2 = T("Awaiting telemetry", 12.0, Muted);
-		stackPanel.Children.Add(textBlock2);
-		details.Add(name, textBlock2);
-		Grid.SetColumn(stackPanel, 1);
-		grid.Children.Add(stackPanel);
-		TextBlock textBlock3 = T("Unknown", 12.0, Muted, bold: true);
-		textBlock3.VerticalAlignment = VerticalAlignment.Center;
-		textBlock3.Margin = new Thickness(10.0, 0.0, 0.0, 0.0);
-		Grid.SetColumn(textBlock3, 2);
-		grid.Children.Add(textBlock3);
-		workloadBadges.Add(name, textBlock3);
-		p.Children.Add(grid);
-	}
-
-	private void RefreshWorkloads()
-	{
-		foreach (KeyValuePair<string, TextBlock> workloadBadge in workloadBadges)
-		{
-			string text = details[workloadBadge.Key].Text;
-			string text2 = "Unknown";
-			System.Windows.Media.Brush foreground = Muted;
-			if (workloadBadge.Key == "PocketRisu")
-			{
-				if (text.StartsWith("Online", StringComparison.Ordinal))
-				{
-					text2 = "Online";
-					foreground = Green;
-				}
-				else if (text.StartsWith("Unreachable", StringComparison.Ordinal) || text.StartsWith("HTTP ", StringComparison.Ordinal))
-				{
-					text2 = "Unavailable";
-					foreground = Red;
-				}
-			}
-			else if (text.StartsWith("Gateway Open", StringComparison.Ordinal) || text.StartsWith("Open", StringComparison.Ordinal))
-			{
-				text2 = "Open";
-				foreground = Green;
-			}
-			else if (text.StartsWith("Gateway Closed", StringComparison.Ordinal) || text.StartsWith("Closed", StringComparison.Ordinal))
-			{
-				text2 = "Closed";
-				foreground = Amber;
-			}
-			else if (text.StartsWith("Draining", StringComparison.Ordinal))
-			{
-				text2 = "Draining";
-				foreground = Amber;
-			}
-			else if (text.StartsWith("Recovery fenced", StringComparison.Ordinal))
-			{
-				text2 = "Recovering";
-				foreground = Amber;
-			}
-			workloadBadge.Value.Text = text2;
-			workloadBadge.Value.Foreground = foreground;
-		}
 	}
 
 	private void AddGraph(System.Windows.Controls.Panel p, string name, double max, System.Windows.Media.Brush color)
@@ -1103,7 +888,6 @@ public sealed class Dashboard : Window
 		if (exiting) return;
 		exiting = true;
 		timer.Stop();
-		gameMemory.Restore();
 		try { feed?.StandardInput.Close(); } catch (IOException) { }
 		tray.Visible = false;
 		tray.Dispose();
@@ -1171,16 +955,9 @@ public sealed class Dashboard : Window
 
 	private Task<(int code, string output)> Command(string command)
 	{
-		List<string> list = new List<string>
-		{
-			"-I",
-			"-B",
-			System.IO.Path.Combine(baseDir, "Client", "bridge.py"),
-			"command", command
-		};
-		IEnumerable<string> args = list;
+		string[] args = { "command", command };
 		int seconds = command == "ai-disable" || command == "ai-enable" ? 615 : (ModePresentation.IsModeAction(command) ? 375 : 105);
-		return Run("C:\\Program Files\\HomeLab\\AWAC\\Runtime\\Scripts\\python.exe", args, seconds);
+		return Run(System.IO.Path.Combine(baseDir, "AWAC.ModelBridge.exe"), args, seconds);
 	}
 
 	private static string S(JsonElement e, string key)
@@ -1198,7 +975,7 @@ public sealed class Dashboard : Window
 
 	private async Task SampleGpu()
 	{
-		if (gpuBusy || exiting || SessionEnding) return;
+		if (gpuBusy || exiting || SessionEnding || !IsVisible || WindowState == WindowState.Minimized) return;
 		gpuBusy = true;
 		try { await Gpu(); }
 		finally { gpuBusy = false; }
@@ -1221,11 +998,11 @@ public sealed class Dashboard : Window
 				continue;
 			}
 			using var process = new Process {
-				StartInfo = new ProcessStartInfo(@"C:\Program Files\HomeLab\AWAC\Runtime\Scripts\python.exe") {
+				StartInfo = new ProcessStartInfo(System.IO.Path.Combine(baseDir, "AWAC.ModelBridge.exe")) {
 					UseShellExecute = false, CreateNoWindow = true,
 					RedirectStandardOutput = true, RedirectStandardInput = true,
 					StandardInputEncoding = new UTF8Encoding(false),
-					ArgumentList = { "-I", "-B", "-u", System.IO.Path.Combine(baseDir, "Client", "bridge.py"), "stream" }
+					ArgumentList = { "stream" }
 				}
 			};
 			try
@@ -1263,7 +1040,6 @@ public sealed class Dashboard : Window
 
 	private void Delayed()
 	{
-		gameMemory.Restore();
 		ready = false;
 		current = "Reconnecting";
 		cancelLoadId = "";
@@ -1279,10 +1055,9 @@ public sealed class Dashboard : Window
 			localLease = "Unavailable";
 			lease.Text = "Training ownership unavailable";
 			foreach (var value in details.Values) value.Text = "Unavailable";
-			UpdateVersions("Unavailable", "Unavailable", false);
+			UpdateEngine("Unavailable");
 			UpdateResidency(default);
 		}
-		RefreshWorkloads();
 		RefreshControls();
 	}
 
@@ -1320,7 +1095,7 @@ public sealed class Dashboard : Window
 		if (!sending && ready && modeFeedback.Text.StartsWith("Request acknowledged.", StringComparison.Ordinal))
 			modeFeedback.Visibility = Visibility.Collapsed;
 		var property = rootElement.GetProperty("details");
-		UpdateVersions(S(property, "Backend version"), S(property, "Staged backend"), true);
+		UpdateEngine(S(property, "Backend version"));
 		aiPhase = S(property, "AI availability");
 		UpdateResidency(rootElement);
 		foreach (var detail in details)
@@ -1331,13 +1106,24 @@ public sealed class Dashboard : Window
 		lease.Text = "Training ownership: " + localLease;
 		subtitle.Text = ready && !sending ? "Verified controller state • " + S(property, "Transition") : "Transition or incomplete readiness • controls locked";
 		connection.Text = "Live stream  ·  " + DateTime.Now.ToString("HH:mm:ss");
-		if (last != current)
+		string summary = current + "  ·  " + aiPhase;
+		if (rootElement.TryGetProperty("residency", out var modelState) && modelState.ValueKind == JsonValueKind.Object)
 		{
-			activity.Items.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  •  " + current);
-			if (activity.Items.Count > 100) activity.Items.RemoveAt(100);
-			last = current;
+			string modelName = qwenActive ? "35B" : S(modelState, "profile") switch
+			{
+				"large" => "27B", "rp" or "rp-intel" => "12B", "normal" or "compact" or "intel" => "4B", _ => "Model"
+			};
+			string modelPhase = S(modelState, "state");
+			summary += "  ·  " + modelName + (modelPhase == "unloaded" ? "" : " " + modelPhase);
+			if (modelState.TryGetProperty("context", out var tokens) && tokens.ValueKind == JsonValueKind.Number && tokens.TryGetInt32(out int count) && count > 0)
+				summary += "  ·  " + count / 1024 + "K";
 		}
-		RefreshWorkloads();
+		if (last != summary)
+		{
+			activity.Items.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "    " + summary);
+			if (activity.Items.Count > 100) activity.Items.RemoveAt(100);
+			last = summary;
+		}
 		RefreshControls();
 	}
 
@@ -1495,10 +1281,6 @@ public sealed class Dashboard : Window
 			break;
 		}
 		textBlock.Foreground = foreground;
-		if (details.TryGetValue("work:AI availability", out TextBlock value))
-		{
-			value.Text = text;
-		}
 		bool flag4 = !sending && !needsFreshObservation;
 		string text2 = details["update:Ollama update"].Text;
 		flag2 = ((text2 == "No transaction database" || text2 == "No pending intent") ? true : false);
@@ -1568,7 +1350,6 @@ public sealed class Dashboard : Window
 		roleplayUnload = false;
 		if (observation.ValueKind != JsonValueKind.Object || !observation.TryGetProperty("residency", out var value) || value.ValueKind != JsonValueKind.Object)
 		{
-			gameMemory.Restore();
 			residencyContext.Visibility = Visibility.Visible;
 			rpControls.Visibility = Visibility.Visible;
 			residencyButton.Content = "Load 27B";
@@ -1580,7 +1361,6 @@ public sealed class Dashboard : Window
 		}
 		string text = S(value, "state");
 		string? games = value.TryGetProperty("game_name", out var game) && game.ValueKind == JsonValueKind.String ? game.GetString() : null;
-		gameMemory.Update(games);
 		if (games != null)
 		{
 			gameOverride = value.TryGetProperty("game_override", out var enabled) && enabled.ValueKind == JsonValueKind.True;
@@ -1887,7 +1667,7 @@ public sealed class Dashboard : Window
 					nvmlDeviceGetPowerUsage(device, out var power) != 0 ||
 					nvmlDeviceGetTemperature(device, 0, out var temperature) != 0)
 					throw new InvalidOperationException();
-				return new double[] { rates.Gpu, memory.Used / 1073741824.0, power / 1000.0, temperature };
+				return new double[] { rates.Gpu, memory.Used / 1073741824.0, power / 1000.0, temperature, memory.Free / 1073741824.0 };
 			}
 			finally { nvmlShutdown(); }
 		}
@@ -1899,6 +1679,7 @@ public sealed class Dashboard : Window
 		try
 		{
 			double[] array = await Task.Run(GpuSensor.Read);
+			freeVram.Text = $"{array[4]:0.0} GiB VRAM free   ·   {array[0]:0}% GPU";
 			for (int num = 0; num < 4; num++)
 			{
 				(TextBlock, Canvas, Queue<double>, double, System.Windows.Media.Brush) tuple = graphs[num];
@@ -1960,6 +1741,7 @@ public sealed class Dashboard : Window
 		}
 		catch
 		{
+			freeVram.Text = "GPU readings unavailable";
 			foreach (var graph in graphs)
 			{
 				graph.value.Text = "Unavailable";
