@@ -183,6 +183,49 @@ class LeaseStore:
     def load(self):return self.protect(self.token.read_bytes(),True).decode()
     def released(self):self.token.unlink();self.intent.unlink()
 
+def submit_coding_load(client, action):
+    # A live session event cannot strand a reservation when the bridge exits.
+    import subprocess, time
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateEventW.restype = ctypes.c_void_p
+    started = time.time()
+    event = kernel.CreateEventW(None, True, True, r'Local\HomeLab.AWAC.ReserveCodingGpu')
+    if not event:
+        raise ctypes.WinError(ctypes.get_last_error())
+    duplicate = ctypes.get_last_error() == 183
+    try:
+        if duplicate:
+            return {'ok':False,'message':'Another coding model is already reserving GPU memory.'}
+        sample = pathlib.Path(r'C:\ProgramData\HomeLab\AWAC\gaming-pressure.json')
+        deadline = time.monotonic() + 78
+        next_run = 0
+        reason = 'HLV could not confirm the GPU reservation. Check ReleaseGamingMemory.'
+        while time.monotonic() < deadline:
+            if time.monotonic() >= next_run:
+                result = subprocess.run([r'C:\Windows\System32\schtasks.exe','/Run','/TN',
+                    r'\HomeLab\Applications\AWAC\ReleaseGamingMemory'],capture_output=True,
+                    creationflags=subprocess.CREATE_NO_WINDOW,timeout=5)
+                if result.returncode:
+                    return {'ok':False,'message':'HLV GPU reservation task could not start.'}
+                next_run = time.monotonic() + 10
+            time.sleep(0.4)
+            try:
+                state = json.loads(sample.read_bytes())
+            except (OSError, ValueError):
+                continue
+            if state.get('preload', 0) < started:
+                continue
+            if state.get('stage') == 'Draining whisper':
+                reason = 'WhisperSubs is finishing an active transcription. Try again when it finishes.'
+            if state.get('stage') in ('Whisper paused', 'Whisper already stopped'):
+                if unwrap(client('AWAC-Production',{'action':action},timeout=10)) != {'accepted':True}:
+                    raise RuntimeError('Unexpected residency receipt')
+                return {'ok':True,'message':'GPU reserved. Residency request accepted.'}
+        return {'ok':False,'message':reason}
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(event))
+
+
 def command(client,store,action):
     if re.fullmatch('residency-cancel-[0-9a-f]{32}',action):
         result=unwrap(client('AWAC-Production',{'action':'residency-cancel','id':action[-32:]},timeout=5))
@@ -206,6 +249,8 @@ def command(client,store,action):
                 or (action in ('residency-load-64k','residency-load-128k')
                     and residency.get('context_selection') is not True)):
             raise RuntimeError('Residency request not applicable')
+        if action.startswith('residency-load') and action not in RP_LOADS:
+            return submit_coding_load(client, action)
         result=unwrap(client('AWAC-Production',{'action':action},timeout=10))
         if result!={'accepted':True}:raise RuntimeError('Unexpected residency receipt')
         return {'ok':True,'message':'Residency request accepted. See live progress.'}
