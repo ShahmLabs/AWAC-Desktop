@@ -119,7 +119,7 @@ public sealed class Dashboard : Window
 
 	private readonly System.Windows.Controls.Button residencyButton = MakeResidencyButton("Load 27B");
 
-	private readonly WrapPanel rpControls = new WrapPanel
+	private readonly DockPanel rpControls = new DockPanel
 	{
 		Visibility = Visibility.Collapsed
 	};
@@ -210,7 +210,7 @@ public sealed class Dashboard : Window
 
 	private readonly System.Windows.Controls.Button qwenButton = MakeResidencyButton("Load 35B");
 
-	private readonly WrapPanel qwenControls = new WrapPanel { Visibility = Visibility.Collapsed };
+	private readonly DockPanel qwenControls = new DockPanel { Visibility = Visibility.Collapsed };
 
 	private bool qwenActive;
 
@@ -291,7 +291,7 @@ public sealed class Dashboard : Window
 		DwmSetWindowAttribute(hwnd, 34, ref value4, 4);
 	}
 
-	private static Stream OpenIcon(string key)
+	internal static Stream OpenIcon(string key)
 	{
 		return typeof(Dashboard).Assembly.GetManifestResourceStream("AWAC.Icons." + key + ".ico") ?? throw new InvalidOperationException("AWAC icon resource is missing for '" + key + "'.");
 	}
@@ -349,7 +349,7 @@ public sealed class Dashboard : Window
 	{
 		base.Title = "AWAC · Models";
 		base.Width = 900;
-		base.Height = 780;
+		base.Height = 655;
 		base.MinWidth = 690;
 		base.MinHeight = 520;
 		base.Background = B("#101720");
@@ -540,29 +540,23 @@ public sealed class Dashboard : Window
 		gameControls.Children.Add(gameStatus);
 		gameControls.Children.Add(gameButton);
 		stackPanel6.Children.Add(gameControls);
-		WrapPanel wrapPanel3 = new WrapPanel
-		{
-			Children = { (UIElement)ResidencyLabel("DavidAU 27B   ·   Code") }
-		};
+		var wrapPanel3 = new DockPanel();
 		stackPanel6.Children.Add(wrapPanel3);
 		AutomationProperties.SetName((DependencyObject)(object)residencyContext, "27B context length");
 		context64.Click += async delegate { await ChangeContext(65536); };
 		context128.Click += async delegate { await ChangeContext(131072); };
 		residencyContext.Children.Add(context64);
 		residencyContext.Children.Add(context128);
-		wrapPanel3.Children.Add(residencyContext);
-		wrapPanel3.Children.Add(residencyButton);
+		ModelRow(wrapPanel3, "DavidAU 27B   ·   Code", residencyContext, residencyButton);
 		qwenButton.IsEnabled = false;
 		qwenButton.Click += async delegate { await RequestResidency(roleplay: false, qwen: true); };
-		qwenControls.Children.Add(ResidencyLabel("Qwen4 Heretic 35B-A3B   ·   Code"));
 		AutomationProperties.SetName(qwenContext, "Qwen4 context length");
 		qwen64.Click += async delegate { await ChangeContext(65536); };
 		qwen128.Click += async delegate { await ChangeContext(131072); };
 		qwenContext.Children.Add(qwen64);
 		qwenContext.Children.Add(qwen128);
 		qwenContext.Visibility = Visibility.Visible;
-		qwenControls.Children.Add(qwenContext);
-		qwenControls.Children.Add(qwenButton);
+		ModelRow(qwenControls, "Qwen4 Heretic 35B-A3B   ·   Code", qwenContext, qwenButton);
 		stackPanel6.Children.Add(qwenControls);
 		AutomationProperties.SetName((DependencyObject)(object)draftSelector, "Gemma 4 12B speculative decoding");
 		roleplayButton.IsEnabled = false;
@@ -570,21 +564,19 @@ public sealed class Dashboard : Window
 		{
 			await RequestResidency(roleplay: true);
 		};
-		rpControls.Children.Add(ResidencyLabel("Gemma 4 12B   ·   Roleplay   ·   256K"));
-		rpControls.Children.Add(draftSelector);
-		rpControls.Children.Add(roleplayButton);
+		ModelRow(rpControls, "Gemma 4 12B   ·   Roleplay   ·   256K", draftSelector, roleplayButton);
 		stackPanel6.Children.Add(rpControls);
 		stackPanel.Children.Add(T("RTX 3090  ·  24 GiB", 17, Ink, true));
 		UniformGrid uniformGrid = new UniformGrid
 		{
-			Columns = 2,
+			Columns = 4,
 			Margin = new Thickness(0.0, 8.0, 0.0, 0.0)
 		};
 		stackPanel.Children.Add(uniformGrid);
 		AddGraph(uniformGrid, "GPU utilization", 100.0, Blue);
-		AddGraph(uniformGrid, "VRAM allocation (GiB)", 24.0, B("#B6A4FF"));
-		AddGraph(uniformGrid, "GPU power (W)", 400.0, Green);
-		AddGraph(uniformGrid, "GPU temperature (°C)", 100.0, Amber);
+		AddGraph(uniformGrid, "VRAM used", 24.0, B("#B6A4FF"));
+		AddGraph(uniformGrid, "Power", 400.0, Green);
+		AddGraph(uniformGrid, "Temperature", 100.0, Amber);
 		AddDetail(stackPanel2, "Training lease", "work:");
 		stackPanel3.Children.Add(T("Inference status", 19, Ink, true));
 		AddDetail(stackPanel3, "Ollama", "work:");
@@ -595,7 +587,7 @@ public sealed class Dashboard : Window
 		activity.BorderThickness = new Thickness(0.0);
 		activity.MinHeight = 160.0;
 		stackPanel3.Children.Add(activity);
-		stackPanel4.Children.Add(T("AWAC at sign-in", 19, Ink, true));
+		BuildSettings(stackPanel4);
 		StackPanel stackPanel9 = Card(stackPanel4);
 		stackPanel9.Children.Add(T("Desktop startup", 19.0, Ink, bold: true));
 		System.Windows.Controls.CheckBox startup = new System.Windows.Controls.CheckBox
@@ -642,8 +634,8 @@ public sealed class Dashboard : Window
 		RestoreStartup();
 		stackPanel9.Children.Add(startup);
 		stackPanel9.Children.Add(choices);
-		stackPanel9.Children.Add(T("The desktop is independent of the SYSTEM controller. Startup points to the current desktop executable.", 13.0, Muted));
-		System.Windows.Controls.Button button4 = MakeButton("Apply desktop startup preference");
+		stackPanel9.Children.Add(T("The controller runs independently of this window.", 13.0, Muted));
+		System.Windows.Controls.Button button4 = MakeButton("Save startup");
 		var cancelStartup = MakeButton("Cancel");
 		cancelStartup.Click += delegate
 		{
@@ -699,7 +691,8 @@ public sealed class Dashboard : Window
 					(System.Drawing.Image?)null,
 					(EventHandler?)delegate
 					{
-						RequestSnapshot();
+						if (!Watch) ShowDashboard();
+						else RequestSnapshot();
 					}
 				},
 				(ToolStripItem)new ToolStripSeparator(),
@@ -730,13 +723,9 @@ public sealed class Dashboard : Window
 			}
 		};
 		timer.Tick += async (_, _) => await SampleGpu();
-		IsVisibleChanged += async (_, _) =>
-		{
-			if (!IsVisible) { timer.Stop(); return; }
-			timer.Start();
-			await SampleGpu();
-		};
-		_ = ReadFeed();
+		IsVisibleChanged += (_, _) => UpdatePolling();
+		StateChanged += (_, _) => UpdatePolling();
+		if (liveTray) UpdatePolling();
 	}
 
 	private void UpdateEngine(string backend)
@@ -776,13 +765,18 @@ public sealed class Dashboard : Window
 		};
 	}
 
-	private static TextBlock ResidencyLabel(string text)
+	private static void ModelRow(DockPanel row, string text, FrameworkElement selection, FrameworkElement action)
 	{
+		action.MinWidth = 112;
+		DockPanel.SetDock(action, Dock.Right);
+		DockPanel.SetDock(selection, Dock.Right);
+		row.Children.Add(action);
+		row.Children.Add(selection);
 		TextBlock textBlock = T(text, 14.0, Ink, bold: true);
-		textBlock.Width = 260.0;
+		textBlock.TextWrapping = TextWrapping.Wrap;
 		textBlock.Margin = new Thickness(0.0, 0.0, 8.0, 8.0);
 		textBlock.VerticalAlignment = VerticalAlignment.Center;
-		return textBlock;
+		row.Children.Add(textBlock);
 	}
 
 	private static System.Windows.Controls.Button MakeResidencyButton(string text)
@@ -848,7 +842,7 @@ public sealed class Dashboard : Window
 	{
 		StackPanel stackPanel = Card(p);
 		stackPanel.Children.Add(T(name, 13.0, Muted));
-		TextBlock textBlock = T("Unavailable", 23.0, color, bold: true);
+		TextBlock textBlock = T("—", 21.0, color, bold: true);
 		stackPanel.Children.Add(textBlock);
 		Canvas canvas = new Canvas
 		{
@@ -856,11 +850,107 @@ public sealed class Dashboard : Window
 			ClipToBounds = true
 		};
 		stackPanel.Children.Add(canvas);
-		stackPanel.Children.Add(T("Up to 60 samples · 0–" + max.ToString(CultureInfo.InvariantCulture), 10.0, Muted));
+		canvas.Children.Add(new Polyline { Stroke = color, StrokeThickness = 1.8, StrokeLineJoin = PenLineJoin.Round, Points = new PointCollection(60) });
 		graphs.Add((textBlock, canvas, new Queue<double>(), max, color));
 	}
 
-	private void ShowDashboard()
+	internal const string OptionsKey = @"Software\AWAC\Desktop";
+	private bool liveTray;
+	private bool feedRunning;
+	private bool ForegroundView => IsVisible && WindowState != WindowState.Minimized;
+	private bool Watch => !exiting && (ForegroundView || liveTray || sending || needsFreshObservation);
+
+	private void UpdatePolling()
+	{
+		if (exiting) return;
+		if (ForegroundView)
+		{
+			timer.Start();
+			_ = SampleGpu();
+		}
+		else timer.Stop();
+		if (Watch)
+		{
+			if (!feedRunning) _ = ReadFeed();
+			return;
+		}
+		ready = false;
+		lastVerified = 0;
+		Delayed();
+		SetIcon("awac");
+		tray.Text = "AWAC | Open to refresh model status";
+	}
+
+	private void BuildSettings(StackPanel page)
+	{
+		var options = Card(page);
+		options.Children.Add(T("Model defaults", 18, Ink, true));
+		options.Children.Add(T("Defaults apply on the next desktop launch. Running models keep their current settings.", 13, Muted));
+		using var saved = Registry.CurrentUser.OpenSubKey(OptionsKey);
+		System.Windows.Controls.ComboBox Choice(string name, string label, string[] values, int fallback)
+		{
+			var row = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+			var select = new System.Windows.Controls.ComboBox {
+				Width = 176, MinHeight = 32, Style = ResidencyTheme.DraftStyle(),
+				ItemsSource = values, SelectedIndex = saved?.GetValue(name) is int i && i >= 0 && i < values.Length ? i : fallback
+			};
+			AutomationProperties.SetName(select, label);
+			DockPanel.SetDock(select, Dock.Right);
+			row.Children.Add(select);
+			var title = T(label, 14, Ink);
+			title.VerticalAlignment = VerticalAlignment.Center;
+			row.Children.Add(title);
+			options.Children.Add(row);
+			return select;
+		}
+		string[] contexts = { "64K", "128K" };
+		var david = Choice("Context27", "DavidAU 27B context", contexts, 1);
+		var qwen = Choice("Context35", "Qwen4 35B context", contexts, 1);
+		var draft = Choice("Draft12", "Gemma 12B decoding", (string[])draftSelector.ItemsSource, 2);
+		context64.IsChecked = david.SelectedIndex == 0;
+		context128.IsChecked = david.SelectedIndex == 1;
+		qwen64.IsChecked = qwen.SelectedIndex == 0;
+		qwen128.IsChecked = qwen.SelectedIndex == 1;
+		draftSelector.SelectedIndex = draft.SelectedIndex;
+		var rate = Choice("GpuInterval", "GPU refresh while open", new[] { "2.5 seconds", "5 seconds", "10 seconds" }, 1);
+		var background = new System.Windows.Controls.CheckBox {
+			Content = "Keep live status in the tray when hidden or minimized", Foreground = Ink,
+			Margin = new Thickness(0, 14, 0, 8), IsChecked = saved?.GetValue("LiveTray") is 1
+		};
+		options.Children.Add(background);
+		void ApplyMonitoring()
+		{
+			liveTray = background.IsChecked == true;
+			timer.Interval = TimeSpan.FromSeconds(2.5 * (1 << rate.SelectedIndex));
+		}
+		ApplyMonitoring();
+		var save = MakeButton("Save preferences");
+		var feedback = T("", 13, Green);
+		feedback.VerticalAlignment = VerticalAlignment.Center;
+		save.Click += (_, _) =>
+		{
+			try
+			{
+				using var key = Registry.CurrentUser.CreateSubKey(OptionsKey);
+				key.SetValue("Context27", david.SelectedIndex);
+				key.SetValue("Context35", qwen.SelectedIndex);
+				key.SetValue("Draft12", draft.SelectedIndex);
+				key.SetValue("GpuInterval", rate.SelectedIndex);
+				key.SetValue("LiveTray", background.IsChecked == true ? 1 : 0);
+				ApplyMonitoring();
+				feedback.Foreground = Green;
+				feedback.Text = "Saved. Model defaults apply on next launch.";
+			}
+			catch (Exception error)
+			{
+				feedback.Foreground = Red;
+				feedback.Text = error.Message;
+			}
+		};
+		options.Children.Add(new WrapPanel { Children = { save, feedback } });
+	}
+
+internal void ShowDashboard()
 	{
 		Show();
 		base.WindowState = WindowState.Normal;
@@ -990,7 +1080,8 @@ public sealed class Dashboard : Window
 
 	private async Task ReadFeed()
 	{
-		while (!exiting)
+		feedRunning = true;
+		while (Watch)
 		{
 			if (SessionEnding)
 			{
@@ -1010,10 +1101,10 @@ public sealed class Dashboard : Window
 				process.Start();
 				feed = process;
 				RequestSnapshot();
-				while (!exiting)
+				while (Watch)
 				{
 					var line = await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
-					if (exiting) return;
+					if (!Watch) break;
 					if (line == null) throw new EndOfStreamException();
 					using var doc = JsonDocument.Parse(line);
 					var frame = doc.RootElement;
@@ -1021,7 +1112,7 @@ public sealed class Dashboard : Window
 					ApplyFrame(frame);
 				}
 			}
-			catch (Exception) { if (!exiting) Delayed(); }
+			catch (Exception) { if (Watch) Delayed(); }
 			finally
 			{
 				if (feed == process)
@@ -1034,8 +1125,10 @@ public sealed class Dashboard : Window
 					}
 				}
 			}
-			if (!exiting) await Task.Delay(1000);
+			if (Watch) await Task.Delay(1000);
 		}
+		feedRunning = false;
+		if (!exiting) UpdatePolling();
 	}
 
 	private void Delayed()
@@ -1226,7 +1319,7 @@ public sealed class Dashboard : Window
 		RefreshModePresentation();
 		bool flag = needsFreshObservation && (ModePresentation.IsModeAction(verificationAction) || verificationAction.StartsWith("ai-", StringComparison.Ordinal));
 		string text = ModePresentation.AiLabel(mode, current, aiPhase, ready, sending ? pendingAction : "", flag);
-		aiStatus.Text = text;
+		aiStatus.Text = "AI  ·  " + text;
 		TextBlock textBlock = aiStatus;
 		System.Windows.Media.Brush foreground;
 		System.Windows.Media.Brush brush2;
@@ -1396,7 +1489,7 @@ public sealed class Dashboard : Window
 		flag = ((text2 == "load" || text2 == "unload") ? true : false);
 		residencyCanChange = flag && value.GetProperty("can_change").GetBoolean();
 		residencyContext.Visibility = ((!value.TryGetProperty("context_selection", out var value3) || value3.ValueKind != JsonValueKind.True) ? Visibility.Collapsed : Visibility.Visible);
-		WrapPanel wrapPanel = rpControls;
+		var wrapPanel = rpControls;
 		flag = flag4;
 		if (!flag)
 		{
@@ -1674,6 +1767,8 @@ public sealed class Dashboard : Window
 		}
 	}
 
+	private static readonly string[] Units = { " %", " GiB", " W", " °C" };
+
 	private async Task Gpu()
 	{
 		if (exiting || Dispatcher.HasShutdownStarted || System.Windows.Application.Current == null) return;
@@ -1684,60 +1779,18 @@ public sealed class Dashboard : Window
 			for (int num = 0; num < 4; num++)
 			{
 				(TextBlock, Canvas, Queue<double>, double, System.Windows.Media.Brush) tuple = graphs[num];
-				tuple.Item1.Text = array[num].ToString("0.0", CultureInfo.InvariantCulture) + (new string[4] { " %", " GiB", " W", " °C" })[num];
+				tuple.Item1.Text = array[num].ToString("0.0", CultureInfo.InvariantCulture) + (Units)[num];
 				tuple.Item3.Enqueue(array[num]);
 				while (tuple.Item3.Count > 60)
 				{
 					tuple.Item3.Dequeue();
 				}
-				tuple.Item2.Children.Clear();
-				double num2 = Math.Max(1.0, tuple.Item2.ActualWidth);
-				double height = tuple.Item2.Height;
-				double[] array2 = new double[3] { 0.25, 0.5, 0.75 };
-				foreach (double num4 in array2)
-				{
-					tuple.Item2.Children.Add(new Line
-					{
-						X1 = 0.0,
-						X2 = num2,
-						Y1 = height * num4,
-						Y2 = height * num4,
-						Stroke = B("#2B3949"),
-						StrokeThickness = 1.0,
-						StrokeDashArray = new DoubleCollection { 3.0, 4.0 }
-					});
-				}
-				Polyline polyline = new Polyline
-				{
-					Stroke = tuple.Item5,
-					StrokeThickness = 1.8,
-					StrokeLineJoin = PenLineJoin.Round
-				};
-				int num5 = 60 - tuple.Item3.Count;
-				foreach (double item in tuple.Item3)
-				{
-					polyline.Points.Add(new Point(num2 * (double)num5++ / 59.0, height * (1.0 - Math.Clamp(item / tuple.Item4, 0.0, 1.0))));
-				}
-				if (polyline.Points.Count > 1)
-				{
-					Polygon polygon = new Polygon
-					{
-						Fill = tuple.Item5,
-						Opacity = 0.1
-					};
-					PointCollection points = polygon.Points;
-					Point val = polyline.Points[0];
-					points.Add(new Point(val.X, height));
-					foreach (Point point in polyline.Points)
-					{
-						polygon.Points.Add(point);
-					}
-					PointCollection points2 = polygon.Points;
-					val = polyline.Points[polyline.Points.Count - 1];
-					points2.Add(new Point(val.X, height));
-					tuple.Item2.Children.Add(polygon);
-				}
-				tuple.Item2.Children.Add(polyline);
+				var points = ((Polyline)tuple.Item2.Children[0]).Points;
+				points.Clear();
+				double width = Math.Max(1, tuple.Item2.ActualWidth);
+				int index = 60 - tuple.Item3.Count;
+				foreach (double sample in tuple.Item3)
+					points.Add(new Point(width * index++ / 59, tuple.Item2.Height * (1 - Math.Clamp(sample / tuple.Item4, 0, 1))));
 			}
 		}
 		catch
